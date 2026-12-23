@@ -20,6 +20,8 @@ dependencies = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "-m 'not demo'"
+markers = ["demo: end-to-end demo questions; calls the real Claude API (run with -m demo)"]
 
 [dependency-groups]
 dev = [
