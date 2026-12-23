@@ -1,0 +1,63 @@
+"""Turn photo descriptions and search questions into vectors, locally.
+
+The model runs on this computer: no text leaves it and nothing is billed.
+e5 models expect "passage: " on stored text and "query: " on questions.
+
+Usage: uv run python -m app.embedding
+"""
+
+from functools import lru_cache
+
+import numpy as np
+import psycopg
+
+from app.db import connect
+
+MODEL_NAME = "intfloat/multilingual-e5-small"
+DIMENSIONS = 384  # must match VECTOR(384) in 001_photos.sql
+
+
+@lru_cache(maxsize=1)
+def _model():
+    from sentence_transformers import SentenceTransformer  # slow import, load once
+
+    model = SentenceTransformer(MODEL_NAME)
+    assert model.get_embedding_dimension() == DIMENSIONS
+    return model
+
+
+def photo_text(description: str, tags: str | None) -> str:
+    return f"{description} 標籤：{tags}" if tags else description
+
+
+def embed_passages(texts: list[str]) -> np.ndarray:
+    # Normalized, so cosine distance in pgvector equals 1 - dot product.
+    return _model().encode([f"passage: {t}" for t in texts], normalize_embeddings=True)
+
+
+def embed_query(question: str) -> np.ndarray:
+    return _model().encode(f"query: {question}", normalize_embeddings=True)
+
+
+def embed_pending(conn: psycopg.Connection) -> int:
+    rows = conn.execute(
+        "SELECT id, ai_description, ai_tags FROM photos"
+        " WHERE ai_description IS NOT NULL AND embedding IS NULL ORDER BY id"
+    ).fetchall()
+    if not rows:
+        return 0
+    vectors = embed_passages([photo_text(desc, tags) for _, desc, tags in rows])
+    with conn.transaction():
+        for (photo_id, _, _), vector in zip(rows, vectors):
+            conn.execute("UPDATE photos SET embedding = %s WHERE id = %s", (vector, photo_id))
+    return len(rows)
+
+
+def main() -> None:
+    with connect() as conn:
+        conn.autocommit = True
+        print(f"embedded {embed_pending(conn)} photos with {MODEL_NAME}")
+
+
+if __name__ == "__main__":
+    main()

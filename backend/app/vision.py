@@ -105,7 +105,8 @@ def label_pending(
         report.results.append(result)
         if result.label:
             conn.execute(
-                "UPDATE photos SET ai_tags = %s, ai_description = %s WHERE id = %s",
+                # A new description makes the old vector stale.
+                "UPDATE photos SET ai_tags = %s, ai_description = %s, embedding = NULL WHERE id = %s",
                 (" ".join(t.strip() for t in result.label.tags), result.label.description.strip(), photo_id),
             )
             conn.commit()
