@@ -14,7 +14,9 @@ class Settings(BaseSettings):
     postgres_db: str
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5434
-    anthropic_api_key: SecretStr | None = None
+    # Credentials come from `ant auth login` (or ANTHROPIC_API_KEY in the
+    # environment), read by the SDK itself, so they are not settings here.
+    vision_model: str = "claude-haiku-5-5"
 
 
 settings = Settings()
