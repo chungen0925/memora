@@ -6,6 +6,8 @@ import anthropic
 import psycopg
 
 from app import embedding, repository, vision
+from app.agent import build_graph
+from app.claude import ClaudeLlm
 from app.config import settings
 from app.ingest import ingest_folder
 from app.schemas import ChatResponse, IngestResponse, PhotoOut
@@ -15,12 +17,24 @@ class FolderNotAllowed(ValueError):
     pass
 
 
-def chat(conn: psycopg.Connection, question: str) -> ChatResponse:
-    # Placeholder until the LangGraph agent is connected: newest photos.
-    photos = repository.latest_photos(conn, limit=6)
+def _photo_out(photo: dict) -> PhotoOut:
+    path = Path(photo["file_path"])
+    root = settings.photo_root.resolve()
+    shown = path.relative_to(root) if path.is_relative_to(root) else Path(path.name)
+    return PhotoOut(**{**photo, "file_path": str(shown)})
+
+
+def chat(conn: psycopg.Connection, client: anthropic.Anthropic, question: str) -> ChatResponse:
+    graph = build_graph(conn, ClaudeLlm(client), embedding.embed_query)
+    state = graph.invoke({"question": question})
+    photos = repository.get_photos(conn, state["photo_ids"])
+    plan = state["plan"]
     return ChatResponse(
-        answer=f"（假資料）你問的是「{question}」，先列出最新的 {len(photos)} 張照片。",
-        photos=[PhotoOut(**p) for p in photos],
+        answer=state["answer"],
+        photos=[_photo_out(p) for p in photos],
+        route=plan.route,
+        relaxed=state["attempts"] > 0,
+        plan=plan.model_dump(),
     )
 
 
@@ -29,7 +43,7 @@ def resolve_photo_folder(folder: str) -> Path:
     root = settings.photo_root.resolve()
     path = (root / folder).resolve()
     if not path.is_relative_to(root) or not path.is_dir():
-        raise FolderNotAllowed(f"folder must be an existing folder inside {root}")
+        raise FolderNotAllowed(f"folder must be an existing folder inside {root.name}/")
     return path
 
 

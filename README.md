@@ -9,7 +9,7 @@
 - [x] 2a. 讀照片與 EXIF
 - [x] 2b. AI 標籤與 embedding
 - [x] 3. FastAPI 骨架
-- [ ] 4. LangGraph agent
+- [x] 4. LangGraph agent
 - [ ] 5. React 前端
 - [ ] 6. Demo 問題驗收
 - [ ] 7. 完整 README

@@ -27,8 +27,19 @@ def get_claude() -> anthropic.Anthropic:
 
 
 @router.post("/chat", response_model=ChatResponse)
-def chat(body: ChatRequest, conn: psycopg.Connection = Depends(get_conn)) -> ChatResponse:
-    return services.chat(conn, body.question.strip())
+def chat(
+    body: ChatRequest,
+    conn: psycopg.Connection = Depends(get_conn),
+    claude: anthropic.Anthropic = Depends(get_claude),
+) -> ChatResponse:
+    try:
+        return services.chat(conn, claude, body.question.strip())
+    except anthropic.AuthenticationError:
+        raise HTTPException(503, "Claude API 登入失效，請在終端機執行 ant auth login")
+    except anthropic.RateLimitError:
+        raise HTTPException(503, "Claude API 暫時忙碌，請稍後再試")
+    except (anthropic.APIConnectionError, anthropic.APIStatusError, RuntimeError):
+        raise HTTPException(502, "Claude API 暫時無法回應，請稍後再試")
 
 
 @router.get("/photos/{photo_id}/thumb")

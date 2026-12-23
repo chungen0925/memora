@@ -20,6 +20,9 @@ class PhotoOut(BaseModel):
 class ChatResponse(BaseModel):
     answer: str
     photos: list[PhotoOut]
+    route: str  # metadata | semantic | mixed
+    relaxed: bool  # True when the first plan found nothing and was widened once
+    plan: dict  # the search conditions Claude chose, for the UI and debugging
 
 
 class IngestRequest(BaseModel):
