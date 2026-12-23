@@ -5,8 +5,11 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy>=2.5.5",
     "pgvector>=0.5.1",
+    "pillow>=13.0.0",
+    "pillow-heif>=1.9.0",
     "psycopg[binary]>=3.3.11",
     "pydantic-settings>=2.16.4",
+    "reverse-geocoder>=1.5.1",
 ]
 
 [tool.pytest.ini_options]
