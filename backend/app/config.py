@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     # Credentials come from `ant auth login` (or ANTHROPIC_API_KEY in the
     # environment), read by the SDK itself, so they are not settings here.
     vision_model: str = "claude-haiku-5-5"
+    agent_model: str = "claude-haiku-5-5"
+    photo_root: Path = PROJECT_ROOT / "photos"  # /ingest only reads below here
 
 
 settings = Settings()
