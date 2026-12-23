@@ -14,6 +14,7 @@ class PhotoOut(BaseModel):
     file_path: str
     taken_at: datetime | None
     place_name: str | None
+    country_code: str | None = None
     description: str | None = None
 
 

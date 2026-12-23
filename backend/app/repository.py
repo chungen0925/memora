@@ -8,7 +8,7 @@ import numpy as np
 import psycopg
 from psycopg.rows import dict_row
 
-PHOTO_COLUMNS = "id, file_path, taken_at, place_name, ai_description AS description"
+PHOTO_COLUMNS = "id, file_path, taken_at, place_name, country_code, ai_description AS description"
 CANDIDATE_COLUMNS = "id, ai_description AS description, ai_tags AS tags"
 
 

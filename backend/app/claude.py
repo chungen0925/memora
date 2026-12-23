@@ -47,6 +47,17 @@ ANSWER_PROMPT = """\
 {empty}不要編造照片裡沒有的內容，不要列出檔名或 id。"""
 
 
+def _when(photo: dict) -> str:
+    return f"{photo['taken_at']:%Y-%m-%d}" if photo["taken_at"] else "日期不明"
+
+
+def _where(photo: dict) -> str:
+    # The country code matters: "Cartagena, Bolivar" is in Colombia (CO), not Bolivia.
+    if not photo["place_name"]:
+        return "地點不明"
+    return f"{photo['place_name']}（國家碼 {photo['country_code']}）"
+
+
 class ClaudeLlm:
     def __init__(self, client: anthropic.Anthropic, model: str | None = None):
         self.client = client
@@ -79,9 +90,7 @@ class ClaudeLlm:
 
     def answer(self, question: str, plan: SearchPlan, relaxed: bool, photos: list[dict]) -> str:
         listing = "\n".join(
-            f"- {p['taken_at']:%Y-%m-%d} {p['place_name'] or '地點不明'}：{p['description'] or '沒有描述'}"
-            if p["taken_at"] else f"- 日期不明 {p['place_name'] or '地點不明'}：{p['description'] or '沒有描述'}"
-            for p in photos[:20]
+            f"- {_when(p)} {_where(p)}：{p['description'] or '沒有描述'}" for p in photos[:20]
         ) or "（沒有）"
         prompt = ANSWER_PROMPT.format(
             question=question,

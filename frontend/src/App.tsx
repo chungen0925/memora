@@ -20,6 +20,11 @@ function formatDate(value: string | null) {
   return value ? value.slice(0, 10) : "日期不明";
 }
 
+function formatPlace(photo: Photo) {
+  if (!photo.place_name) return "地點不明";
+  return photo.country_code ? `${photo.place_name} · ${photo.country_code}` : photo.place_name;
+}
+
 function Gallery({ photos, onOpen }: { photos: Photo[]; onOpen: (p: Photo) => void }) {
   if (photos.length === 0) return null;
   return (
@@ -30,7 +35,7 @@ function Gallery({ photos, onOpen }: { photos: Photo[]; onOpen: (p: Photo) => vo
             <img src={thumbUrl(photo.id)} alt={photo.description ?? ""} loading="lazy" />
           </button>
           <span className="caption">
-            {formatDate(photo.taken_at)} · {photo.place_name ?? "地點不明"}
+            {formatDate(photo.taken_at)} · {formatPlace(photo)}
           </span>
         </li>
       ))}
@@ -52,7 +57,7 @@ function Lightbox({ photo, onClose }: { photo: Photo; onClose: () => void }) {
         <img src={thumbUrl(photo.id)} alt={photo.description ?? ""} />
         <figcaption>
           <strong>
-            {formatDate(photo.taken_at)} · {photo.place_name ?? "地點不明"}
+            {formatDate(photo.taken_at)} · {formatPlace(photo)}
           </strong>
           <span>{photo.description}</span>
           <code>{photo.file_path}</code>

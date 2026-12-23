@@ -5,6 +5,7 @@ export interface Photo {
   file_path: string;
   taken_at: string | null;
   place_name: string | null;
+  country_code: string | null;
   description: string | null;
 }
 
