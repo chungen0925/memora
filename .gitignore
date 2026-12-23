@@ -1,0 +1,26 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# personal photos and derived images: never commit
+/photos/*
+!/photos/.gitkeep
+/data/
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[hH][eE][iI][cC]
+!/docs/**/*.png
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# node
+node_modules/
+dist/
+
+.DS_Store
