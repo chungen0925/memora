@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     # unset, Claude reads the text instead (see app/ocr.py).
     azure_docintel_endpoint: str | None = None
     azure_docintel_key: SecretStr | None = None
+    # Where other agents reach this backend; goes into the A2A agent card.
+    public_url: str = "http://127.0.0.1:8010"
 
 
 settings = Settings()

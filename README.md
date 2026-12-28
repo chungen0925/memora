@@ -11,6 +11,8 @@ Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL�
 
 照片上的文字（招牌、菜單、票券、看板）也會被讀出來：可以問「寫著江爸豆花的招牌」「有 LOTTERIA 招牌的照片」。讀字用 Azure AI Document Intelligence（`prebuilt-read`），還沒設定 Azure 時改由 Claude 讀。
 
+**別的 agent 也能找 Memora 要照片**：Memora 依照 [A2A（Agent2Agent）協定](https://a2a-protocol.org) 對外提供 agent 名片和 JSON-RPC 端點。附了一個示範用的「旅遊日記 agent」：它只知道 Memora 的網址，透過 A2A 要大阪的照片、追問「只要晚上的」，再寫成遊記。別的 agent 要求清理照片時，Memora 會停下來等使用者自己回答，而且就算同意也只放進清理清單，不會刪任何檔案。
+
 **智慧清理建議**：找出重複的照片（縮小、重新存檔、調亮的副本）和幾秒內連拍的相似照片，每組建議保留哪一張，Claude 會看過照片並說明每一張的理由（例如「明顯模糊」「右側人物被切邊」）。Memora 不會自動刪除任何照片：每一張都要你按下同意，才會列入清理清單；要移到資源回收區還要再確認一次，30 天內都能還原。原始規格見 [photo-agent-project-spec.md](photo-agent-project-spec.md)。
 
 ![首頁](docs/screenshots/00-home.png)
@@ -28,6 +30,8 @@ Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL�
 | 在日本拍的照片 → 只要大阪的 | 追問，沿用上一輪條件 | 只剩大阪的 3 張 |
 | 移到資源回收區 | 同意清理 → 確認對話框 | 檔案移到 `photos/.trash`，30 天內可還原 |
 | 寫著江爸豆花的招牌 | 照片上的文字 → SQL | 只回傳招牌上真的有這幾個字的照片；檢視照片時列出讀到的每一行字 |
+| 旅遊日記 agent：大阪 → 只要晚上的 | 另一個 agent 透過 A2A 呼叫 Memora | 拿到 3 張大阪夜景，追問沿用同一個 context，再寫成遊記 |
+| 旅遊日記 agent：`--cleanup` | A2A 任務停在 input-required | 列出 4 張建議清理的照片，等使用者回答；回「不要」就完全不變 |
 | 有媽媽的照片 | 人物 → SQL | 只回傳有被標成「媽媽」的臉的照片；還沒有人叫這個名字時，會提醒到「人物」頁命名 |
 
 <details open>
@@ -96,6 +100,7 @@ flowchart LR
 | 人臉 | OpenCV YuNet（偵測）+ SFace（辨識），本機執行 | [faces.py](backend/app/faces.py)、[002_faces.sql](backend/db/init/002_faces.sql) |
 | 清理 | 感知雜湊（DCT pHash）、Laplacian 清晰度、Claude 看圖挑選 | [cleanup.py](backend/app/cleanup.py)、[003_cleanup.sql](backend/db/init/003_cleanup.sql) |
 | 照片文字 | Azure AI Document Intelligence `prebuilt-read`（未設定時用 Claude）、pg_trgm | [ocr.py](backend/app/ocr.py)、[005_photo_text.sql](backend/db/init/005_photo_text.sql) |
+| Agent 對 agent | A2A 協定 1.0（官方 `a2a-sdk`），JSON-RPC | [a2a_agent.py](backend/app/a2a_agent.py)、示範呼叫方 [travel_diary.py](backend/demo_agents/travel_diary.py) |
 | 資源回收區 | 確認後才移動、30 天內還原、到期才清掉 | [trash.py](backend/app/trash.py) |
 | 評估 | 固定題庫，算 precision / recall / 路線正確率 | [evaluate.py](backend/app/evaluate.py)、[questions.json](backend/eval/questions.json)、[results.md](backend/eval/results.md) |
 
@@ -148,12 +153,21 @@ flowchart LR
 
 **追問怎麼做？** 前端把最近 4 輪的問題和當時的搜尋條件一起送出，Claude 規劃時判斷新問題是不是追問：是的話以上一輪條件為基礎修改（「只要大阪的」只改地點），否則重新開始。「新對話」按鈕清掉歷史。條件是結構化的 JSON，不必把整段回答塞回提示詞。
 
-**怎麼知道搜尋準不準？** [eval/questions.json](backend/eval/questions.json) 是 15 個問題（含 1 個追問、5 個找照片上文字的問題），各用中文、英文問一次。每題列出一定要找到的照片，以及「找到也可以」的照片（不算錯）。`python -m app.evaluate` 跑一次約 1 美分，結果寫到 [eval/results.md](backend/eval/results.md)。目前 20 次全部 precision、recall 都是 1.00，路線全對，中位延遲約 4 秒。不過題目是看過照片後才出的、照片庫只有 44 張，這是基準線，不代表換成大照片庫也一樣；改提示詞或換模型時重跑，分數掉了就知道。
+**怎麼知道搜尋準不準？** [eval/questions.json](backend/eval/questions.json) 是 15 個問題（含 1 個追問、5 個找照片上文字的問題），各用中文、英文問一次。每題列出一定要找到的照片，以及「找到也可以」的照片（不算錯）。`python -m app.evaluate` 跑一次約 1 美分，結果寫到 [eval/results.md](backend/eval/results.md)。目前 30 次的 precision 都是 1.00、recall 平均 0.99（「台灣的夜市」中文問題偶爾漏一張：那張照片滿是建案廣告，Claude 判斷時會被干擾），路線全對，中位延遲約 4 秒。不過題目是看過照片後才出的、照片庫只有 44 張，這是基準線，不代表換成大照片庫也一樣；改提示詞或換模型時重跑，分數掉了就知道。
 
 **照片很多時怎麼辦？**
 
 - **HNSW 向量索引**：照片和臉的向量都建了 HNSW 索引；並開啟 `hnsw.iterative_scan`，混合查詢先篩條件時，索引掃描不會因為過濾掉太多而回傳不足。
 - **批次標籤**：`python -m app.vision --batch` 改用 Message Batches API，一次送出所有待標籤的照片，價格是一般呼叫的一半，通常幾分鐘內完成（最晚 24 小時）。實測一張照片 44 秒完成。
+
+**別的 agent 怎麼用 Memora？（A2A）**
+
+- **名片**：`GET /.well-known/agent-card.json` 列出兩個技能：`search_photos`（找照片）、`cleanup_suggestions`（清理建議），以及 JSON-RPC 端點 `/a2a`。呼叫方讀名片就知道 Memora 會什麼、怎麼連，不必知道資料庫或內部 API。
+- **找照片**：跟網頁聊天用同一個 agent。回傳一段文字回答，加一份 JSON（每張照片的 id、路徑、時間、地點、描述、人物、照片上的字、縮圖網址），呼叫方的程式可以直接用。
+- **追問**：同一個 A2A context 裡的訊息算同一段對話，Memora 記得最近 4 輪的條件，跟網頁的追問一樣。
+- **清理要使用者本人回答**：任務會停在 A2A 的 `input-required` 狀態，呼叫方要把問題轉給使用者，再把回答送回同一個任務。只接受明確的「同意」或「不要」，其他回答會再問一次。同意也只是放進清理清單；移到資源回收區只能在 Memora 的清理頁按確認，A2A 沒有任何會搬動或刪除檔案的路徑。
+- **為什麼不把 Memora 內部拆成好幾個 agent？** 搜尋、人臉、讀字、清理拆開只會多出網路呼叫和延遲，功能不會變好。A2A 用在真的需要跨 agent 的地方：讓 Memora 之外的 agent 來用它。
+- **跟 MCP 的差別**：MCP 是 agent 呼叫工具，A2A 是 agent 跟 agent 協作，有任務狀態、可以來回對話，清理這種「要等人回答」的流程剛好用得上。
 
 **中英文都能問**：照片描述是繁體中文，所以不管問題是哪種語言，Claude 規劃時都把畫面內容翻成繁中再轉向量，查詢語言和資料語言一致；地名一律轉英文對資料庫。回答和「Agent 的理解」用問題本身的語言（人名不算）。
 
@@ -167,7 +181,7 @@ flowchart LR
 - 新增 `country_code` 欄位，查「日本」用國家碼比對，不靠地名字串。
 - `file_path` 加上 UNIQUE，用來跳過已匯入的照片。
 - Python 固定 3.12，AI 套件對更新版本的支援還不完整。
-- 新增人臉辨識與人物搜尋、智慧清理建議（spec 沒有），以及中英文問題。
+- 新增人臉辨識與人物搜尋、智慧清理建議、照片文字、A2A（spec 都沒有），以及中英文問題。
 
 ## 啟動
 
@@ -202,6 +216,11 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
 
 # 5. 前端（port 5180），另開一個終端機
 cd frontend && npm install && npm run dev
+
+# 6.（選用）用另一個 agent 透過 A2A 呼叫 Memora，後端要先啟動
+cd backend
+uv run python -m demo_agents.travel_diary 大阪 --then 只要晚上的   # 寫遊記，會呼叫 Claude
+uv run python -m demo_agents.travel_diary --cleanup               # 清理建議，等你回答「同意」或「不要」
 ```
 
 打開 http://127.0.0.1:5180 。
@@ -225,6 +244,7 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 | [test_cleanup.py](backend/tests/test_cleanup.py) | 雜湊抓得到縮小/壓縮/調亮的副本、不同照片距離夠遠、模糊降低清晰度、重複不看時間、連拍要時間接近、挑最大副本與最清晰的連拍、Claude 理由不出現照片編號、至少保留一張、同意→清單→復原、照片不會被刪 |
 | [test_trash.py](backend/tests/test_trash.py) | 只移動已同意的照片、不碰 photos/ 以外的檔案、搬移失敗會復原、還原後改成保留、過期才清、搜尋看不到回收區的照片 |
 | [test_ocr.py](backend/tests/test_ocr.py) | Azure 結果轉成比例位置與最低信心、送 `prebuilt-read`、送出的圖沒有 EXIF 且縮小、Claude 讀字、讀字失敗不中斷、文字比對不分大小寫空白、萬用字元當一般文字、文字進向量（假 client） |
+| [test_a2a.py](backend/tests/test_a2a.py) | 用官方 A2A client 呼叫：名片列出兩個技能、回傳照片 JSON、同一個 context 追問帶上條件、清理停在 input-required、回答不明確再問一次、同意只列清單、拒絕不變更、旅遊日記 agent 全流程（假後端） |
 | [test_evaluate.py](backend/tests/test_evaluate.py) | 評估的計分方式 |
 | [test_api.py](backend/tests/test_api.py) | 縮圖、輸入驗證、`/ingest` 只能讀 photos/ 底下、人物 API 與臉部裁切、清理 API、回收區沒有確認就 422、歷史最多 6 輪 |
 | [test_demo.py](backend/tests/test_demo.py) | spec 的四個 demo 問題，中英文各一次，並檢查回答語言 |
@@ -240,9 +260,11 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 - `python -m app.faces --rescan` 會重新偵測所有照片，已取的名字會清掉。
 - 範例照片庫本身沒有重複照片，`photos/cleanup-demo/` 是用範例照片做出的副本與模擬連拍（說明在該資料夾的 README.txt），換成自己的照片後可以刪掉。
 - 分組是兩兩比對，幾千張以內沒問題；照片到數萬張時要改用雜湊分桶。
-- 評估題庫只有 10 題、44 張照片，題目是看過照片才出的；換成自己的照片庫要重寫題庫。
+- 評估題庫只有 15 題、44 張照片，題目是看過照片才出的；換成自己的照片庫要重寫題庫。
 - 目前範例照片的文字是 Claude 讀的；設定 Azure 後執行 `python -m app.ocr --rescan` 重新讀。
 - 文字比對是子字串比對，簡繁體、全形半形不會互相轉換（「臺北」找不到「台北」）。
+- A2A 沒有驗證，只綁定 127.0.0.1；任務和對話記在記憶體，後端重啟就清掉。要給外部 agent 用，要先加上驗證（名片可以宣告 OAuth 等方式）並把任務存進資料庫。
+- A2A 判斷要用哪個技能是看關鍵字（清理、重複、duplicate…），沒提到就當成找照片。
 - 追問只記得條件，不記得上一輪回傳了哪些照片，所以「第二張再大一點」這種指著結果的追問做不到。
 
 ## 未來規劃
@@ -273,6 +295,7 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 backend/
   app/            FastAPI、agent、匯入流程
   db/init/        資料表定義（容器第一次啟動時執行）
+  demo_agents/    示範用的旅遊日記 agent，透過 A2A 呼叫 Memora
   tests/
   eval/           搜尋品質評估題庫與結果
 frontend/src/     React 介面
