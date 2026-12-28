@@ -1,5 +1,6 @@
 """The agent's three Claude calls: plan the search, judge candidates, answer."""
 
+import json
 from datetime import date
 
 import anthropic
@@ -27,6 +28,14 @@ route：
   「有人」「合照」「朋友」這類沒有指名的說法不算，不要填。
 - 問題沒提到的條件一律留空，不要自己加。
 - note：一句話說明你怎麼理解這個問題，用跟問題相同的語言（英文問題就寫英文）。"""
+
+HISTORY_PROMPT = """
+
+這是同一段對話裡先前的問題和當時用的搜尋條件（由舊到新）：
+{turns}
+新的問題可能是追問。如果它只說了要改的部分（例如「只要東京的」「那 2023 年的呢」「有人的就好」"only the ones with people"），
+就以最近一輪的條件為基礎修改，沒提到的條件保留；如果是跟先前無關的新問題，就忽略先前的條件。
+note 要說明有沒有沿用上一輪的條件。"""
 
 RELAX_PROMPT = """
 
@@ -63,6 +72,12 @@ def _where(photo: dict) -> str:
     return f"{photo['place_name']}（國家碼 {photo['country_code']}）"
 
 
+def _plan_fields(plan: dict | None) -> dict:
+    """The search conditions of an earlier plan, without the free-text note."""
+    keys = ("route", "date_from", "date_to", "country_code", "place", "people", "semantic_query")
+    return {k: plan[k] for k in keys if plan and plan.get(k) not in (None, [], "")}
+
+
 def _who(photo: dict) -> str:
     return f"（人物：{'、'.join(photo['people'])}）" if photo.get("people") else ""
 
@@ -89,9 +104,20 @@ class ClaudeLlm:
         return response.parsed_output
 
     def plan(
-        self, question: str, today: date, previous: SearchPlan | None, people: list[str]
+        self,
+        question: str,
+        today: date,
+        previous: SearchPlan | None,
+        people: list[str],
+        history: list[dict] | None = None,
     ) -> SearchPlan:
         prompt = PLAN_PROMPT.format(today=today.isoformat(), people=_names(people))
+        if history:
+            turns = "\n".join(
+                f"- 問題：{turn['question']}\n  條件：{json.dumps(_plan_fields(turn.get('plan')), ensure_ascii=False)}"
+                for turn in history[-4:]
+            )
+            prompt += HISTORY_PROMPT.format(turns=turns)
         if previous is not None:
             prompt += RELAX_PROMPT.format(previous=previous.model_dump_json(exclude={"note"}))
         return self._parse(f"{prompt}\n\n問題：{question}", SearchPlan)

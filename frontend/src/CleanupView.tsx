@@ -6,10 +6,14 @@ import {
   cleanupListUrl,
   decideCleanup,
   getCleanup,
+  getTrash,
+  moveToTrash,
+  restoreFromTrash,
   reviewCleanup,
   thumbUrl,
+  Trash,
 } from "./api";
-import { SparkIcon } from "./Icons";
+import { CloseIcon, SparkIcon } from "./Icons";
 import type { Lang, Strings } from "./i18n";
 
 type Decision = "keep" | "remove" | null;
@@ -124,15 +128,114 @@ function GroupCard({
   );
 }
 
+function ConfirmTrash({
+  photos,
+  t,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  photos: CleanupPhoto[];
+  t: Strings;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+  const bytes = photos.reduce((sum, p) => sum + (p.file_bytes ?? 0), 0);
+  return (
+    <div className="lightbox" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" onClick={onCancel}>
+      <div className="sheet confirm" onClick={(e) => e.stopPropagation()}>
+        <h3 id="confirm-title">{t.confirmTitle}</h3>
+        <p>{t.confirmBody(photos.length, t.mb(bytes), 30)}</p>
+        <div className="confirm-thumbs">
+          {photos.map((p) => (
+            <img key={p.id} src={thumbUrl(p.id)} alt="" />
+          ))}
+        </div>
+        <div className="confirm-actions">
+          <button type="button" className="ghost" onClick={onCancel} autoFocus>
+            {t.cancel}
+          </button>
+          <button type="button" className="danger-solid" disabled={busy} onClick={onConfirm}>
+            {t.confirmMove}
+          </button>
+        </div>
+        <button type="button" className="close" onClick={onCancel} aria-label={t.close}>
+          <CloseIcon />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TrashSection({ trash, t, busy, onRestore }: { trash: Trash; t: Strings; busy: boolean; onRestore: (id: number) => void }) {
+  return (
+    <section className="trash">
+      <h2>
+        {t.trashTitle} <span className="count">{trash.items.length}</span>
+      </h2>
+      {trash.items.length === 0 ? (
+        <p className="empty-note">{t.trashEmpty}</p>
+      ) : (
+        <ul className="trash-list">
+          {trash.items.map((item) => (
+            <li key={item.id}>
+              <img src={thumbUrl(item.id)} alt="" loading="lazy" />
+              <div>
+                <code>{item.file_path}</code>
+                <span>
+                  {item.file_bytes ? t.mb(item.file_bytes) : ""} · {t.daysLeft(item.days_left)}
+                </span>
+              </div>
+              <button type="button" className="ghost" disabled={busy} onClick={() => onRestore(item.id)}>
+                {t.restore}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export default function CleanupView({ lang, t }: { lang: Lang; t: Strings }) {
   const [data, setData] = useState<Cleanup | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [trash, setTrash] = useState<Trash | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [skipped, setSkipped] = useState(0);
 
   useEffect(() => {
     getCleanup().then(setData, (e: Error) => setError(e.message));
+    getTrash().then(setTrash, (e: Error) => setError(e.message));
   }, []);
+
+  const approved = data?.groups.flatMap((g) => g.photos.filter((p) => p.decision === "remove")) ?? [];
+
+  async function trashAction(action: () => Promise<Trash>) {
+    setBusy(true);
+    try {
+      const next = await action();
+      setTrash(next);
+      setSkipped(next.skipped.length);
+      setData(await getCleanup());
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t.error);
+    } finally {
+      setBusy(false);
+      setConfirming(false);
+    }
+  }
 
   async function run(action: () => Promise<Cleanup>) {
     setBusy(true);
@@ -190,10 +293,16 @@ export default function CleanupView({ lang, t }: { lang: Lang; t: Strings }) {
               <a className={`download ${s.approved ? "" : "off"}`} href={s.approved ? cleanupListUrl : undefined} download>
                 {t.download}
               </a>
+              {approved.length > 0 && (
+                <button type="button" className="danger-solid" disabled={busy} onClick={() => setConfirming(true)}>
+                  {t.toTrash(approved.length)}
+                </button>
+              )}
             </div>
           </div>
 
           <p className="notice">{t.notice}</p>
+          {skipped > 0 && <p className="card error">{t.skippedNote(skipped)}</p>}
 
           {data.groups.length === 0 ? (
             <p className="empty-note">{t.noGroups}</p>
@@ -210,6 +319,20 @@ export default function CleanupView({ lang, t }: { lang: Lang; t: Strings }) {
             ))
           )}
         </>
+      )}
+
+      {trash && (
+        <TrashSection trash={trash} t={t} busy={busy} onRestore={(id) => void trashAction(() => restoreFromTrash([id]))} />
+      )}
+
+      {confirming && (
+        <ConfirmTrash
+          photos={approved}
+          t={t}
+          busy={busy}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => void trashAction(() => moveToTrash(approved.map((p) => p.id)))}
+        />
       )}
     </main>
   );

@@ -67,9 +67,10 @@ class FakeLlm:
         self.keyword = keyword
         self.calls = []
 
-    def plan(self, question, today, previous, people):
+    def plan(self, question, today, previous, people, history):
         self.calls.append(("plan", previous is not None))
         self.people = people
+        self.history = history
         return self.plans.pop(0)
 
     def judge(self, query, candidates):
@@ -85,9 +86,9 @@ def fake_embed(text):
     return {"海邊": BEACH, "食物": FOOD}.get(text, STREET)
 
 
-def run(conn, llm, question="q"):
+def run(conn, llm, question="q", history=None):
     graph = build_graph(conn, llm, fake_embed, today=lambda: date(2026, 12, 24))
-    return graph.invoke({"question": question})
+    return graph.invoke({"question": question, "history": history or []})
 
 
 def test_metadata_route_uses_sql_only_and_includes_whole_last_day(conn):
@@ -175,3 +176,19 @@ def test_photos_carry_the_names_of_people_in_them(conn):
     ids = [row[0] for row in conn.execute("SELECT id FROM photos ORDER BY file_path")]
     people = {p["file_path"]: p["people"] for p in get_photos(conn, ids)}
     assert people["kyoto-food"] == ["媽媽"] and people["tokyo-food"] == []
+
+
+def test_follow_up_passes_earlier_turns_to_the_planner(conn):
+    history = [{"question": "在日本拍的食物照片", "plan": {"route": "mixed", "country_code": "JP"}}]
+    llm = FakeLlm(SearchPlan(route="mixed", country_code="JP", place="Tokyo", semantic_query="食物", note=""))
+    state = run(conn, llm, question="只要東京的", history=history)
+    assert llm.history == history
+    assert set(paths(conn, state["photo_ids"])) == {"tokyo-food", "tokyo-street"}
+
+
+def test_history_prompt_lists_earlier_conditions_without_notes():
+    from app.claude import _plan_fields
+
+    plan = {"route": "mixed", "country_code": "JP", "place": None, "people": [], "note": "free text", "semantic_query": "食物"}
+    assert _plan_fields(plan) == {"route": "mixed", "country_code": "JP", "semantic_query": "食物"}
+    assert _plan_fields(None) == {}

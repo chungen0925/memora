@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ask, ChatResponse, Photo, Plan, Route, thumbUrl } from "./api";
+import { ask, ChatResponse, PastTurn, Photo, Plan, Route, thumbUrl } from "./api";
 import {
   ApertureIcon,
   CalendarIcon,
@@ -238,12 +238,17 @@ export default function App() {
       const q = text.trim();
       if (!q || busy) return;
       const id = nextId.current++;
+      // Earlier answered turns, so a follow-up can build on the last search.
+      const history: PastTurn[] = turns
+        .filter((turn) => turn.result)
+        .slice(-4)
+        .map((turn) => ({ question: turn.question, plan: turn.result!.plan }));
       setTab("search");
       setTurns((all) => [...all, { id, question: q }]);
       setQuestion("");
       setBusy(true);
       try {
-        const result = await ask(q);
+        const result = await ask(q, history);
         setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, result } : turn)));
       } catch (e) {
         const error = e instanceof Error ? e.message : STRINGS[lang].error;
@@ -252,7 +257,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [busy, lang],
+    [busy, lang, turns],
   );
 
   function onSubmit(e: FormEvent) {
@@ -361,13 +366,19 @@ export default function App() {
           <div ref={endRef} />
 
           <form className="composer" onSubmit={onSubmit}>
-            <span className="composer-icon">
-              <SearchIcon />
-            </span>
+            {turns.length > 0 ? (
+              <button type="button" className="new-chat" onClick={() => setTurns([])} disabled={busy}>
+                {t.newChat}
+              </button>
+            ) : (
+              <span className="composer-icon">
+                <SearchIcon />
+              </span>
+            )}
             <input
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder={t.placeholder}
+              placeholder={turns.length > 0 ? t.followUp : t.placeholder}
               maxLength={500}
               aria-label={t.tabSearch}
             />

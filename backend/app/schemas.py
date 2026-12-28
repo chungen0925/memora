@@ -7,8 +7,16 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class PastTurn(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    plan: dict | None = None  # the search conditions used for that question
+
+
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
+    # Earlier turns of this conversation, oldest first, so a follow-up such as
+    # "only the ones from Tokyo" can build on the last search.
+    history: list[PastTurn] = Field(default_factory=list, max_length=6)
 
 
 class PhotoOut(BaseModel):
@@ -98,6 +106,7 @@ class CleanupSummary(BaseModel):
     approved: int  # photos the user approved for the cleanup list
     approved_bytes: int
     unreviewed: int  # groups Claude has not looked at
+    trashed: int = 0  # photos in the trash folder, restorable
 
 
 class CleanupResponse(BaseModel):
@@ -108,3 +117,27 @@ class CleanupResponse(BaseModel):
 class CleanupDecision(BaseModel):
     photo_ids: list[int] = Field(min_length=1, max_length=500)
     decision: Literal["remove", "keep"] | None  # None takes the decision back
+
+
+class PhotoIdsRequest(BaseModel):
+    photo_ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class TrashRequest(BaseModel):
+    photo_ids: list[int] = Field(min_length=1, max_length=500)
+    confirm: Literal[True]  # the UI sends this only after the user confirms
+
+
+class TrashItem(BaseModel):
+    id: int
+    file_path: str
+    trashed_at: datetime
+    days_left: int
+    file_bytes: int | None
+
+
+class TrashResponse(BaseModel):
+    items: list[TrashItem]
+    retention_days: int
+    moved: list[int] = []
+    skipped: list[str] = []  # "#12: reason"

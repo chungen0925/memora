@@ -67,8 +67,13 @@ function post<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   });
 }
 
-export const ask = (question: string, signal?: AbortSignal) =>
-  post<ChatResponse>("/api/chat", { question }, signal);
+export interface PastTurn {
+  question: string;
+  plan: Plan;
+}
+
+export const ask = (question: string, history: PastTurn[] = [], signal?: AbortSignal) =>
+  post<ChatResponse>("/api/chat", { question, history }, signal);
 
 export const getPeople = () => request<People>("/api/people");
 
@@ -117,3 +122,22 @@ export const reviewCleanup = () => post<Cleanup>("/api/cleanup/review", {});
 export const decideCleanup = (photo_ids: number[], decision: "keep" | "remove" | null) =>
   post<Cleanup>("/api/cleanup/decide", { photo_ids, decision });
 export const cleanupListUrl = "/api/cleanup/list.txt";
+
+export interface TrashItem {
+  id: number;
+  file_path: string;
+  trashed_at: string;
+  days_left: number;
+  file_bytes: number | null;
+}
+
+export interface Trash {
+  items: TrashItem[];
+  retention_days: number;
+  moved: number[];
+  skipped: string[];
+}
+
+export const getTrash = () => request<Trash>("/api/trash");
+export const moveToTrash = (photo_ids: number[]) => post<Trash>("/api/trash", { photo_ids, confirm: true });
+export const restoreFromTrash = (photo_ids: number[]) => post<Trash>("/api/trash/restore", { photo_ids });

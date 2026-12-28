@@ -14,6 +14,8 @@ classify -> query_sql | query_vector -> combine -> answer
   the plan's semantic_query is always Chinese; the answer follows the question.
 - People are names the user gave to faces (see app.faces). Relaxing never drops
   a person, and a name nobody gave yet is not worth relaxing for.
+- Follow-ups: the earlier turns (question + plan) go to the planner, which
+  edits the last plan for "only the Tokyo ones" or starts fresh for a new topic.
 """
 
 from collections.abc import Callable
@@ -59,7 +61,12 @@ class Judgement(BaseModel):
 
 class Llm(Protocol):
     def plan(
-        self, question: str, today: date, previous: SearchPlan | None, people: list[str]
+        self,
+        question: str,
+        today: date,
+        previous: SearchPlan | None,
+        people: list[str],
+        history: list[dict],
     ) -> SearchPlan: ...
     def judge(self, query: str, candidates: list[dict]) -> list[int]: ...
     def answer(
@@ -69,6 +76,7 @@ class Llm(Protocol):
 
 class State(TypedDict, total=False):
     question: str
+    history: list[dict]  # earlier turns: {"question": ..., "plan": {...}}
     people: list[str]  # every name the user has given to a face
     plan: SearchPlan
     attempts: int
@@ -94,7 +102,7 @@ def build_graph(
         attempts = state.get("attempts", -1) + 1
         previous = state.get("plan") if attempts else None
         people = state["people"] if "people" in state else repository.person_names(conn)
-        plan = llm.plan(state["question"], today(), previous, people)
+        plan = llm.plan(state["question"], today(), previous, people, state.get("history", []))
         if previous is not None:
             plan.people = previous.people  # who is in the photo is never relaxed
         return {"plan": plan, "attempts": attempts, "people": people}

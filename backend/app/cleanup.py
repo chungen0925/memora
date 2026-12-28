@@ -60,7 +60,7 @@ def sharpness(image: np.ndarray) -> float:
 
 
 def measure_pending(conn: psycopg.Connection, thumb_dir: Path = THUMB_DIR) -> int:
-    rows = conn.execute("SELECT id, file_path FROM photos WHERE phash IS NULL ORDER BY id").fetchall()
+    rows = conn.execute("SELECT id, file_path FROM photos WHERE phash IS NULL AND trashed_at IS NULL ORDER BY id").fetchall()
     measured = 0
     for photo_id, file_path in rows:
         thumb = cv2.imread(str(thumb_dir / f"{photo_id}.jpg"))
@@ -249,7 +249,7 @@ PHOTO_FIELDS = "id, file_path, taken_at, phash, sharpness, width, height, file_b
 
 def suggestions(conn: psycopg.Connection) -> list[Group]:
     with conn.cursor(row_factory=dict_row) as cur:
-        photos = cur.execute(f"SELECT {PHOTO_FIELDS} FROM photos WHERE phash IS NOT NULL ORDER BY id").fetchall()
+        photos = cur.execute(f"SELECT {PHOTO_FIELDS} FROM photos WHERE phash IS NOT NULL AND trashed_at IS NULL ORDER BY id").fetchall()
         groups = find_groups(photos)
         cached = {
             row["group_key"]: row
@@ -305,7 +305,7 @@ def decisions(conn: psycopg.Connection) -> dict[int, str]:
 def approved_paths(conn: psycopg.Connection) -> list[str]:
     rows = conn.execute(
         "SELECT p.file_path FROM cleanup_decisions d JOIN photos p ON p.id = d.photo_id"
-        " WHERE d.decision = 'remove' ORDER BY p.file_path"
+        " WHERE d.decision = 'remove' AND p.trashed_at IS NULL ORDER BY p.file_path"
     )
     return [row[0] for row in rows]
 

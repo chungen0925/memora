@@ -61,7 +61,7 @@ def search_metadata(conn: psycopg.Connection, filters: Filters, limit: int = 50)
     where = " AND ".join(clauses) or "TRUE"
     return _query(
         conn,
-        f"SELECT {CANDIDATE_COLUMNS} FROM photos WHERE {where}"
+        f"SELECT {CANDIDATE_COLUMNS} FROM photos WHERE trashed_at IS NULL AND {where}"
         " ORDER BY taken_at DESC NULLS LAST LIMIT %s",
         [*params, limit],
     )
@@ -72,7 +72,7 @@ def search_semantic(
 ) -> list[dict]:
     """Apply the filters first, then rank what is left by cosine distance."""
     clauses, params = filters.where()
-    where = " AND ".join(["embedding IS NOT NULL", *clauses])
+    where = " AND ".join(["embedding IS NOT NULL", "trashed_at IS NULL", *clauses])
     return _query(
         conn,
         f"SELECT {CANDIDATE_COLUMNS} FROM photos WHERE {where}"
@@ -106,6 +106,7 @@ def list_people(conn: psycopg.Connection) -> list[dict]:
                (array_agg(f.id ORDER BY f.score DESC))[1] AS face_id,
                array_agg(f.id ORDER BY f.score DESC) AS face_ids
         FROM persons p JOIN faces f ON f.person_id = p.id
+        JOIN photos ph ON ph.id = f.photo_id AND ph.trashed_at IS NULL
         GROUP BY p.id ORDER BY photo_count DESC, p.name
         """,
         (),
@@ -120,6 +121,7 @@ def list_unnamed_groups(conn: psycopg.Connection) -> list[dict]:
         SELECT cluster AS id, array_agg(id ORDER BY score DESC) AS face_ids,
                count(DISTINCT photo_id) AS photo_count
         FROM faces WHERE person_id IS NULL AND cluster IS NOT NULL
+          AND photo_id IN (SELECT id FROM photos WHERE trashed_at IS NULL)
         GROUP BY cluster ORDER BY photo_count DESC, cluster
         """,
         (),

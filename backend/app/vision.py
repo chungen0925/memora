@@ -3,15 +3,21 @@
 Only the EXIF-free thumbnails from ingestion are sent, never the originals.
 
 Usage: uv run python -m app.vision --limit 5
+       uv run python -m app.vision --batch     # Message Batches API: half the price, done within an hour
 """
 
 import argparse
 import base64
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import anthropic
 import psycopg
+from anthropic import transform_schema
+from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
+from anthropic.types.messages.batch_create_params import Request
 import pydantic
 from pydantic import BaseModel, Field
 
@@ -58,8 +64,24 @@ class Report:
         return sum(r.output_tokens for r in self.results)
 
 
-def label_image(client: anthropic.Anthropic, thumb: Path, photo_id: int) -> LabelResult:
+def _content(thumb: Path) -> list[dict]:
     image = base64.standard_b64encode(thumb.read_bytes()).decode("ascii")
+    return [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
+        {"type": "text", "text": PROMPT},
+    ]
+
+
+def _save(conn: psycopg.Connection, photo_id: int, label: PhotoLabel) -> None:
+    conn.execute(
+        # A new description makes the old vector stale.
+        "UPDATE photos SET ai_tags = %s, ai_description = %s, embedding = NULL WHERE id = %s",
+        (" ".join(t.strip() for t in label.tags), label.description.strip(), photo_id),
+    )
+    conn.commit()
+
+
+def label_image(client: anthropic.Anthropic, thumb: Path, photo_id: int) -> LabelResult:
     result = LabelResult(photo_id)
     try:
         response = client.messages.parse(
@@ -67,13 +89,7 @@ def label_image(client: anthropic.Anthropic, thumb: Path, photo_id: int) -> Labe
             max_tokens=4000,
             output_config={"effort": "low"},
             output_format=PhotoLabel,
-            messages=[{
-                "role": "user",
-                "content": [
-                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
-                    {"type": "text", "text": PROMPT},
-                ],
-            }],
+            messages=[{"role": "user", "content": _content(thumb)}],
         )
     except pydantic.ValidationError as error:  # reply cut off mid-JSON
         result.error = f"invalid output: {error.error_count()} errors"
@@ -105,23 +121,84 @@ def label_pending(
         result = label_image(client, thumb, photo_id)
         report.results.append(result)
         if result.label:
-            conn.execute(
-                # A new description makes the old vector stale.
-                "UPDATE photos SET ai_tags = %s, ai_description = %s, embedding = NULL WHERE id = %s",
-                (" ".join(t.strip() for t in result.label.tags), result.label.description.strip(), photo_id),
-            )
-            conn.commit()
+            _save(conn, photo_id, result.label)
+    return report
+
+
+def label_pending_batch(
+    conn: psycopg.Connection,
+    client: anthropic.Anthropic,
+    limit: int | None = None,
+    thumb_dir: Path = THUMB_DIR,
+    poll_seconds: float = 30,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Report:
+    """Label every pending photo in one Message Batch: half the token price.
+
+    Worth it when importing hundreds of photos; most batches finish within
+    minutes and always within 24 hours. Same prompt and output as label_image.
+    """
+    pending = conn.execute(
+        "SELECT id FROM photos WHERE ai_description IS NULL ORDER BY id LIMIT %s", (limit,)
+    ).fetchall()
+    report = Report()
+    requests = []
+    for (photo_id,) in pending:
+        thumb = thumb_dir / f"{photo_id}.jpg"
+        if not thumb.exists():
+            report.results.append(LabelResult(photo_id, error="thumbnail missing"))
+            continue
+        requests.append(Request(
+            custom_id=f"photo-{photo_id}",
+            params=MessageCreateParamsNonStreaming(
+                model=settings.vision_model,
+                max_tokens=4000,
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": transform_schema(PhotoLabel)}},
+                messages=[{"role": "user", "content": _content(thumb)}],
+            ),
+        ))
+    if not requests:
+        return report
+
+    batch = client.messages.batches.create(requests=requests)
+    while batch.processing_status != "ended":
+        sleep(poll_seconds)
+        batch = client.messages.batches.retrieve(batch.id)
+
+    for item in client.messages.batches.results(batch.id):
+        result = LabelResult(int(item.custom_id.removeprefix("photo-")))
+        report.results.append(result)
+        if item.result.type != "succeeded":
+            result.error = f"batch request {item.result.type}"
+            continue
+        message = item.result.message
+        result.input_tokens, result.output_tokens = message.usage.input_tokens, message.usage.output_tokens
+        text = "".join(b.text for b in message.content if b.type == "text")
+        if message.stop_reason != "end_turn":
+            result.error = f"no usable output: {message.stop_reason}"
+            continue
+        try:
+            result.label = PhotoLabel.model_validate_json(text)
+        except pydantic.ValidationError as error:
+            result.error = f"invalid output: {error.error_count()} errors"
+            continue
+        _save(conn, result.photo_id, result.label)
     return report
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, help="label at most this many photos")
+    parser.add_argument("--batch", action="store_true", help="use the Message Batches API (half price, slower)")
     args = parser.parse_args()
     client = anthropic.Anthropic()
     try:
         with connect() as conn:
-            report = label_pending(conn, client, args.limit)
+            if args.batch:
+                print("Batch submitted; waiting for it to finish (usually minutes)...")
+                report = label_pending_batch(conn, client, args.limit)
+            else:
+                report = label_pending(conn, client, args.limit)
     except anthropic.AuthenticationError:
         raise SystemExit("Claude API sign-in failed: run `ant auth login`, then try again.")
     except anthropic.APIConnectionError:

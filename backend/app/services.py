@@ -8,7 +8,7 @@ import psycopg
 
 from PIL import Image
 
-from app import cleanup, embedding, faces, repository, vision
+from app import cleanup, embedding, faces, repository, trash, vision
 from app.agent import build_graph
 from app.claude import ClaudeLlm
 from app.config import settings
@@ -21,6 +21,8 @@ from app.schemas import (
     CleanupSummary,
     FaceGroup,
     IngestResponse,
+    TrashItem,
+    TrashResponse,
     PeopleResponse,
     Person,
     PhotoOut,
@@ -40,9 +42,14 @@ def _photo_out(photo: dict) -> PhotoOut:
     return PhotoOut(**{**photo, "file_path": str(shown)})
 
 
-def chat(conn: psycopg.Connection, client: anthropic.Anthropic, question: str) -> ChatResponse:
+def chat(
+    conn: psycopg.Connection,
+    client: anthropic.Anthropic,
+    question: str,
+    history: list[dict] | None = None,
+) -> ChatResponse:
     graph = build_graph(conn, ClaudeLlm(client), embedding.embed_query)
-    state = graph.invoke({"question": question})
+    state = graph.invoke({"question": question, "history": history or []})
     photos = repository.get_photos(conn, state["photo_ids"])
     plan = state["plan"]
     return ChatResponse(
@@ -158,6 +165,7 @@ def cleanup_suggestions(conn: psycopg.Connection) -> CleanupResponse:
         groups.append(CleanupGroup(key=group.key, kind=group.kind, reviewed=group.reviewed, photos=photos))
         summary.unreviewed += not group.reviewed
     summary.groups = len(groups)
+    summary.trashed = conn.execute("SELECT count(*) FROM photos WHERE trashed_at IS NOT NULL").fetchone()[0]
     return CleanupResponse(summary=summary, groups=groups)
 
 
@@ -178,3 +186,27 @@ def cleanup_list(conn: psycopg.Connection) -> str:
     paths = [_shown_path(p) for p in cleanup.approved_paths(conn)]
     header = f"# Memora cleanup list: {len(paths)} photos approved for removal (nothing has been deleted)\n"
     return header + "".join(f"{path}\n" for path in paths)
+
+
+
+def _trash_response(conn: psycopg.Connection, report: trash.MoveReport | None = None) -> TrashResponse:
+    items = [TrashItem(**{**row, "file_path": _shown_path(row["file_path"])}) for row in trash.list_trash(conn)]
+    return TrashResponse(
+        items=items,
+        retention_days=trash.RETENTION_DAYS,
+        moved=report.moved if report else [],
+        skipped=[f"#{i}: {why}" for i, why in report.skipped] if report else [],
+    )
+
+
+def trash_list(conn: psycopg.Connection) -> TrashResponse:
+    return _trash_response(conn)
+
+
+def trash_move(conn: psycopg.Connection, photo_ids: list[int]) -> TrashResponse:
+    """Move approved photos to the trash folder. Never touches unapproved ones."""
+    return _trash_response(conn, trash.move_to_trash(conn, photo_ids))
+
+
+def trash_restore(conn: psycopg.Connection, photo_ids: list[int]) -> TrashResponse:
+    return _trash_response(conn, trash.restore(conn, photo_ids))

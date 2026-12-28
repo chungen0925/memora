@@ -35,7 +35,8 @@ def find_photos(folder: Path) -> list[Path]:
         path
         for path in folder.rglob("*")
         if path.suffix.lower() in EXTENSIONS
-        and not path.name.startswith(".")
+        # Hidden files and folders, including the .trash folder, are skipped.
+        and not any(part.startswith(".") for part in path.relative_to(folder).parts)
         and path.is_file()
     )
 

@@ -71,3 +71,57 @@ def test_labelled_photos_are_not_sent_again(conn, tmp_path):
 
     second = label_pending(conn, SimpleNamespace(messages=FakeMessages([])), thumb_dir=tmp_path)
     assert second.results == []
+
+
+class FakeBatches:
+    """Stands in for client.messages.batches: in progress once, then ended."""
+
+    def __init__(self, replies):
+        self.replies = replies  # custom_id -> (stop_reason, text) or "errored"
+        self.created = None
+        self.polls = 0
+
+    def create(self, requests):
+        self.created = requests
+        return SimpleNamespace(id="batch_1", processing_status="in_progress")
+
+    def retrieve(self, batch_id):
+        self.polls += 1
+        return SimpleNamespace(id=batch_id, processing_status="ended")
+
+    def results(self, batch_id):
+        for request in self.created:
+            reply = self.replies[request["custom_id"]]
+            if reply == "errored":
+                yield SimpleNamespace(custom_id=request["custom_id"], result=SimpleNamespace(type="errored"))
+                continue
+            stop_reason, text = reply
+            message = SimpleNamespace(
+                stop_reason=stop_reason,
+                content=[SimpleNamespace(type="text", text=text)],
+                usage=SimpleNamespace(input_tokens=500, output_tokens=40),
+            )
+            yield SimpleNamespace(custom_id=request["custom_id"], result=SimpleNamespace(type="succeeded", message=message))
+
+
+def test_batch_mode_labels_all_pending_photos_in_one_batch(conn, tmp_path):
+    from app.vision import label_pending_batch
+
+    good, cut, failed = (add_photo(conn, tmp_path, n) for n in ("a", "b", "c"))
+    batches = FakeBatches({
+        f"photo-{good}": ("end_turn", '{"tags": ["海邊", "夕陽"], "description": "海邊夕陽。"}'),
+        f"photo-{cut}": ("max_tokens", '{"tags": ["海'),
+        f"photo-{failed}": "errored",
+    })
+    client = SimpleNamespace(messages=SimpleNamespace(batches=batches))
+
+    report = label_pending_batch(conn, client, thumb_dir=tmp_path, sleep=lambda s: None)
+
+    assert len(batches.created) == 3 and batches.polls == 1
+    params = batches.created[0]["params"]
+    assert params["output_config"]["format"]["type"] == "json_schema"
+    assert params["messages"][0]["content"][0]["type"] == "image"
+    rows = dict(conn.execute("SELECT id, ai_description FROM photos").fetchall())
+    assert rows == {good: "海邊夕陽。", cut: None, failed: None}
+    errors = {r.photo_id: r.error for r in report.results}
+    assert errors == {good: None, cut: "no usable output: max_tokens", failed: "batch request errored"}

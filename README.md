@@ -5,11 +5,11 @@
 
 用一句話找照片：「2025 年夏天拍的照片」「有夕陽的海邊照」「媽媽在海邊的照片」，或用英文問 "food photos taken in Japan"。
 
-Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL，畫面內容走向量搜尋，兩種都有就先篩選再依語意排序；查不到時自動放寬一次條件，並說明放寬了什麼。問題可以用中文或英文，回答跟著問題的語言。
+Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL，畫面內容走向量搜尋，兩種都有就先篩選再依語意排序；查不到時自動放寬一次條件，並說明放寬了什麼。問題可以用中文或英文，回答跟著問題的語言。可以接著追問：問完「在日本拍的照片」再說「只要大阪的」，會沿用上一輪的條件再縮小。
 
 照片裡的臉會在本機偵測並分組，替一張臉取名字之後，長得像的臉會自動套上同一個名字。
 
-**智慧清理建議**：找出重複的照片（縮小、重新存檔、調亮的副本）和幾秒內連拍的相似照片，每組建議保留哪一張，Claude 會看過照片並說明每一張的理由（例如「明顯模糊」「右側人物被切邊」）。Memora 不會自動刪除任何照片：每一張都要你按下同意，才會列入清理清單。原始規格見 [photo-agent-project-spec.md](photo-agent-project-spec.md)。
+**智慧清理建議**：找出重複的照片（縮小、重新存檔、調亮的副本）和幾秒內連拍的相似照片，每組建議保留哪一張，Claude 會看過照片並說明每一張的理由（例如「明顯模糊」「右側人物被切邊」）。Memora 不會自動刪除任何照片：每一張都要你按下同意，才會列入清理清單；要移到資源回收區還要再確認一次，30 天內都能還原。原始規格見 [photo-agent-project-spec.md](photo-agent-project-spec.md)。
 
 ![首頁](docs/screenshots/00-home.png)
 
@@ -23,6 +23,8 @@ Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL�
 | 2025 年在京都拍的照片 | 查不到 → 放寬一次 | 改成不限年份，回答開頭說明放寬了什麼 |
 | Food photos taken in Japan | 英文問題，同樣走 mixed | 用英文回答 |
 | 清理頁 | 重複 + 連拍分組 → Claude 看圖挑選 | 每組一張建議保留、其餘建議清理，附理由；同意後才列入清單 |
+| 在日本拍的照片 → 只要大阪的 | 追問，沿用上一輪條件 | 只剩大阪的 3 張 |
+| 移到資源回收區 | 同意清理 → 確認對話框 | 檔案移到 `photos/.trash`，30 天內可還原 |
 | 有媽媽的照片 | 人物 → SQL | 只回傳有被標成「媽媽」的臉的照片；還沒有人叫這個名字時，會提醒到「人物」頁命名 |
 
 <details open>
@@ -33,6 +35,7 @@ Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL�
 ![在日本拍的食物照片](docs/screenshots/03.png)
 ![2025 年在京都，自動放寬](docs/screenshots/04.png)
 ![智慧清理建議](docs/screenshots/05-cleanup.png)
+![移到資源回收區前的確認](docs/screenshots/06-trash-confirm.png)
 
 </details>
 
@@ -85,10 +88,12 @@ flowchart LR
 | Agent | LangGraph，五個節點 | [agent.py](backend/app/agent.py)、[claude.py](backend/app/claude.py) |
 | LLM | Claude Haiku 5.5（`claude-haiku-5-5`） | 設定在 [config.py](backend/app/config.py) |
 | Embedding | `intfloat/multilingual-e5-small`，本機執行 | [embedding.py](backend/app/embedding.py) |
-| 資料庫 | PostgreSQL 17 + pgvector | [001_photos.sql](backend/db/init/001_photos.sql) |
+| 資料庫 | PostgreSQL 17 + pgvector（HNSW 索引） | [001_photos.sql](backend/db/init/001_photos.sql)、[004_trash_and_indexes.sql](backend/db/init/004_trash_and_indexes.sql) |
 | 匯入 | Pillow、pillow-heif、reverse_geocoder | [ingest.py](backend/app/ingest.py)、[exif.py](backend/app/exif.py)、[vision.py](backend/app/vision.py) |
 | 人臉 | OpenCV YuNet（偵測）+ SFace（辨識），本機執行 | [faces.py](backend/app/faces.py)、[002_faces.sql](backend/db/init/002_faces.sql) |
 | 清理 | 感知雜湊（DCT pHash）、Laplacian 清晰度、Claude 看圖挑選 | [cleanup.py](backend/app/cleanup.py)、[003_cleanup.sql](backend/db/init/003_cleanup.sql) |
+| 資源回收區 | 確認後才移動、30 天內還原、到期才清掉 | [trash.py](backend/app/trash.py) |
+| 評估 | 固定題庫，算 precision / recall / 路線正確率 | [evaluate.py](backend/app/evaluate.py)、[questions.json](backend/eval/questions.json)、[results.md](backend/eval/results.md) |
 
 ## 技術決策
 
@@ -116,7 +121,24 @@ flowchart LR
 - **連拍相似**：拍攝時間相差 2 分鐘內，而且雜湊差 20 個位元以內。範例照片庫裡最接近的兩張無關照片差 18 個位元，但拍攝時間差好幾年，所以時間條件是必要的。
 - **先本機挑、再請 Claude 看**：本機依清晰度（Laplacian 變異數）和解析度先挑一張；按「請 AI 檢查」後，Claude Haiku 看同一組的縮圖，挑出值得保留的（閉眼、切邊、模糊這些數字看不出來），每張附中英文理由。結果依「這組有哪幾張照片」快取，不會重複付費。
 - **重複照片優先保留原檔**：清晰度數字會被亮度和對比影響，所以提示詞要 Claude 優先保留解析度最高、檔案最大的原始檔。
-- **一定要使用者同意**：Claude 至少保留每組一張；使用者可以整組同意、逐張改成保留，或復原。同意的照片只會進入清理清單（可下載成文字檔），原始檔案不會被移動或刪除。
+- **一定要使用者同意**：Claude 至少保留每組一張；使用者可以整組同意、逐張改成保留，或復原。同意的照片只會進入清理清單（可下載成文字檔）。
+
+**刪除為什麼要分三步？** 同意 → 確認 → 30 天後才真的清掉。
+
+- **網頁只能「移到資源回收區」**：按鈕會先跳出確認框，列出張數、總大小和縮圖；取消鍵是預設焦點，按 Esc 也會取消。API 要求 `confirm: true`，少了就回 422。
+- **只移動已同意的照片**：就算有人直接呼叫 API，沒按過同意的照片、不在 photos/ 底下的檔案都會被跳過並說明原因。
+- **移動，不是刪除**：檔案搬到 `photos/.trash/`，資料庫記下時間；搜尋、人物、清理頁都看不到它。寫資料庫失敗時檔案會搬回原處。
+- **30 天內可還原**：還原後自動改成「保留」，之後不會再被建議清理。
+- **永久刪除只能在終端機做**：`python -m app.trash --purge` 先列出過期的照片，加 `--yes` 才真的刪；網頁上沒有永久刪除的按鈕。
+
+**追問怎麼做？** 前端把最近 4 輪的問題和當時的搜尋條件一起送出，Claude 規劃時判斷新問題是不是追問：是的話以上一輪條件為基礎修改（「只要大阪的」只改地點），否則重新開始。「新對話」按鈕清掉歷史。條件是結構化的 JSON，不必把整段回答塞回提示詞。
+
+**怎麼知道搜尋準不準？** [eval/questions.json](backend/eval/questions.json) 是 10 個問題（含 1 個追問），各用中文、英文問一次。每題列出一定要找到的照片，以及「找到也可以」的照片（不算錯）。`python -m app.evaluate` 跑一次約 1 美分，結果寫到 [eval/results.md](backend/eval/results.md)。目前 20 次全部 precision、recall 都是 1.00，路線全對，中位延遲約 4 秒。不過題目是看過照片後才出的、照片庫只有 44 張，這是基準線，不代表換成大照片庫也一樣；改提示詞或換模型時重跑，分數掉了就知道。
+
+**照片很多時怎麼辦？**
+
+- **HNSW 向量索引**：照片和臉的向量都建了 HNSW 索引；並開啟 `hnsw.iterative_scan`，混合查詢先篩條件時，索引掃描不會因為過濾掉太多而回傳不足。
+- **批次標籤**：`python -m app.vision --batch` 改用 Message Batches API，一次送出所有待標籤的照片，價格是一般呼叫的一半，通常幾分鐘內完成（最晚 24 小時）。實測一張照片 44 秒完成。
 
 **中英文都能問**：照片描述是繁體中文，所以不管問題是哪種語言，Claude 規劃時都把畫面內容翻成繁中再轉向量，查詢語言和資料語言一致；地名一律轉英文對資料庫。回答和「Agent 的理解」用問題本身的語言（人名不算）。
 
@@ -126,7 +148,7 @@ flowchart LR
 
 - 混合查詢改成先篩選再排序（原本是各取前 20 名取交集），理由如上。
 - 不用分數門檻，改由 Claude 判斷相關性，理由如上。
-- 不建 `ivfflat` 索引：幾百張照片用精確搜尋更快也更準，資料量到數萬張再加 HNSW。
+- 不建 `ivfflat`，改用 HNSW：不必先有資料才能建索引，召回率也較好。
 - 新增 `country_code` 欄位，查「日本」用國家碼比對，不靠地名字串。
 - `file_path` 加上 UNIQUE，用來跳過已匯入的照片。
 - Python 固定 3.12，AI 套件對更新版本的支援還不完整。
@@ -143,6 +165,7 @@ docker compose up -d --wait
 # 既有的資料庫要補上人臉的資料表（新建的容器會自動建立）：
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/002_faces.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/003_cleanup.sql
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/004_trash_and_indexes.sql
 
 # 2. Claude API 登入
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
@@ -150,7 +173,7 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 # 3. 匯入照片：放進 photos/ 底下的任一資料夾
 cd backend
 uv run python -m app.ingest ../photos     # EXIF、地名、縮圖
-uv run python -m app.vision               # Claude 標籤
+uv run python -m app.vision               # Claude 標籤；照片多時加 --batch，半價
 uv run python -m app.embedding            # 本機向量
 uv run python -m app.faces                # 本機人臉偵測與分組
 uv run python -m app.cleanup              # 本機量測與分組；加 --review 請 Claude 看圖挑選
@@ -170,17 +193,20 @@ cd frontend && npm install && npm run dev
 cd backend
 uv run pytest            # 單元與整合測試，不呼叫 Claude、不花錢（需要資料庫）
 uv run pytest -m demo    # 四個 demo 問題各用中文、英文問一次，會呼叫 Claude（約 0.02 美元）
+uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（約 0.01 美元）
 ```
 
 | 測試 | 涵蓋 |
 |---|---|
 | [test_ingest.py](backend/tests/test_ingest.py) | EXIF、南緯西經、HEIC、轉正方向、壞檔不中斷、重跑跳過 |
-| [test_vision.py](backend/tests/test_vision.py) | 標籤寫入、拒絕回應不寫入、已標籤不重送（假 client） |
+| [test_vision.py](backend/tests/test_vision.py) | 標籤寫入、拒絕回應不寫入、已標籤不重送、批次模式（被截斷、失敗的請求不寫入）（假 client） |
 | [test_embedding.py](backend/tests/test_embedding.py) | 向量維度與正規化、中文問題找到對的描述 |
-| [test_agent.py](backend/tests/test_agent.py) | 三條路線、混合先篩選、放寬最多一次、萬用字元當一般文字、人物條件、放寬不丟人物、沒命名的人不放寬（假 Claude） |
+| [test_agent.py](backend/tests/test_agent.py) | 三條路線、混合先篩選、放寬最多一次、萬用字元當一般文字、人物條件、放寬不丟人物、沒命名的人不放寬、追問帶上前幾輪的條件（假 Claude） |
 | [test_faces.py](backend/tests/test_faces.py) | 相似的臉分成一組、同一張照片不合併、門檻、命名後自動套用、名字不分大小寫、手動移除後不再自動命名、真實照片鏡像縮小後仍認得出同一張臉 |
 | [test_cleanup.py](backend/tests/test_cleanup.py) | 雜湊抓得到縮小/壓縮/調亮的副本、不同照片距離夠遠、模糊降低清晰度、重複不看時間、連拍要時間接近、挑最大副本與最清晰的連拍、Claude 理由不出現照片編號、至少保留一張、同意→清單→復原、照片不會被刪 |
-| [test_api.py](backend/tests/test_api.py) | 縮圖、輸入驗證、`/ingest` 只能讀 photos/ 底下、人物 API 與臉部裁切、清理 API |
+| [test_trash.py](backend/tests/test_trash.py) | 只移動已同意的照片、不碰 photos/ 以外的檔案、搬移失敗會復原、還原後改成保留、過期才清、搜尋看不到回收區的照片 |
+| [test_evaluate.py](backend/tests/test_evaluate.py) | 評估的計分方式 |
+| [test_api.py](backend/tests/test_api.py) | 縮圖、輸入驗證、`/ingest` 只能讀 photos/ 底下、人物 API 與臉部裁切、清理 API、回收區沒有確認就 422、歷史最多 6 輪 |
 | [test_demo.py](backend/tests/test_demo.py) | spec 的四個 demo 問題，中英文各一次，並檢查回答語言 |
 
 ## 已知限制
@@ -194,12 +220,28 @@ uv run pytest -m demo    # 四個 demo 問題各用中文、英文問一次，�
 - `python -m app.faces --rescan` 會重新偵測所有照片，已取的名字會清掉。
 - 範例照片庫本身沒有重複照片，`photos/cleanup-demo/` 是用範例照片做出的副本與模擬連拍（說明在該資料夾的 README.txt），換成自己的照片後可以刪掉。
 - 分組是兩兩比對，幾千張以內沒問題；照片到數萬張時要改用雜湊分桶。
+- 評估題庫只有 10 題、44 張照片，題目是看過照片才出的；換成自己的照片庫要重寫題庫。
+- 追問只記得條件，不記得上一輪回傳了哪些照片，所以「第二張再大一點」這種指著結果的追問做不到。
 
 ## 未來規劃
 
-- **刪除功能（需使用者確認）**：把清理清單上的照片移到專案內的資源回收資料夾，保留 30 天可以還原；執行前顯示張數與總大小，再次確認才動手。Memora 不會在沒有同意的情況下刪除任何檔案。
+- 匯入、標籤改成背景工作並顯示進度，搭配 `--batch` 處理上萬張照片。
+- 清理的分組改用雜湊分桶（例如 BK-tree），不用兩兩比對。
 - 清理類型再擴充：螢幕截圖、文件照片、過暗或過曝的照片。
 - 在聊天框直接問「幫我找重複的照片」，由 agent 帶到清理頁。
+
+## 用自己的照片測人臉辨識
+
+範例照片裡每個人只出現一次，看不出跨照片認人。放進自己或家人的照片：
+
+1. 挑 20～50 張，同一個人最好出現在 5 張以上，有正面也有側臉、不同年份更好。
+2. 放進 `photos/` 底下新的資料夾，例如 `photos/family/`（這個資料夾不會進 git）。
+3. 依序執行「啟動」第 3 步的指令（ingest → vision → embedding → faces → cleanup），已匯入的照片會跳過。
+4. 打開「人物」頁，替一組臉取名字（例如「媽媽」），其他照片裡長得像的臉會自動套上同一個名字。
+5. 檢查：點開人物，有配錯的臉就點掉，那張臉之後不會再被自動命名；回到搜尋問「有媽媽的照片」或 "photos of Mom at the beach"。
+6. 如果同一個人被分成好幾組，把每一組都取同一個名字即可；如果不同人被併在一起，在人物頁把錯的臉點掉。
+
+照片和臉都只在本機處理；只有長邊 1024px、去掉 GPS 的縮圖會送給 Claude 產生描述。
 
 ## 專案結構
 
@@ -208,6 +250,7 @@ backend/
   app/            FastAPI、agent、匯入流程
   db/init/        資料表定義（容器第一次啟動時執行）
   tests/
+  eval/           搜尋品質評估題庫與結果
 frontend/src/     React 介面
 photos/           照片放這裡（不進 git）
 data/thumbs/      縮圖（不進 git）

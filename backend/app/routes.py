@@ -21,6 +21,9 @@ from app.schemas import (
     IngestResponse,
     NameFacesRequest,
     PeopleResponse,
+    PhotoIdsRequest,
+    TrashRequest,
+    TrashResponse,
 )
 
 router = APIRouter()
@@ -43,7 +46,8 @@ def chat(
     claude: anthropic.Anthropic = Depends(get_claude),
 ) -> ChatResponse:
     try:
-        return services.chat(conn, claude, body.question.strip())
+        history = [turn.model_dump() for turn in body.history]
+        return services.chat(conn, claude, body.question.strip(), history)
     except anthropic.AuthenticationError:
         raise HTTPException(503, "Claude API 登入失效，請在終端機執行 ant auth login / Claude API sign-in expired: run ant auth login")
     except anthropic.RateLimitError:
@@ -124,3 +128,18 @@ def cleanup_list(conn: psycopg.Connection = Depends(get_conn)) -> PlainTextRespo
         services.cleanup_list(conn),
         headers={"Content-Disposition": 'attachment; filename="memora-cleanup-list.txt"'},
     )
+
+
+@router.get("/trash", response_model=TrashResponse)
+def trash_list(conn: psycopg.Connection = Depends(get_conn)) -> TrashResponse:
+    return services.trash_list(conn)
+
+
+@router.post("/trash", response_model=TrashResponse)
+def trash_move(body: TrashRequest, conn: psycopg.Connection = Depends(get_conn)) -> TrashResponse:
+    return services.trash_move(conn, body.photo_ids)
+
+
+@router.post("/trash/restore", response_model=TrashResponse)
+def trash_restore(body: PhotoIdsRequest, conn: psycopg.Connection = Depends(get_conn)) -> TrashResponse:
+    return services.trash_restore(conn, body.photo_ids)

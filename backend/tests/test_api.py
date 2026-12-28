@@ -101,3 +101,21 @@ def test_cleanup_list_is_a_text_download():
     assert response.status_code == 200
     assert response.text.startswith("# Memora cleanup list")
     assert "attachment" in response.headers["content-disposition"]
+
+
+@pytest.mark.parametrize(
+    "body", [{"photo_ids": [1]}, {"photo_ids": [1], "confirm": False}, {"photo_ids": [], "confirm": True}]
+)
+def test_trash_needs_an_explicit_confirmation(body):
+    assert client.post("/api/trash", json=body).status_code == 422
+
+
+def test_trash_never_moves_unapproved_photos():
+    response = client.post("/api/trash", json={"photo_ids": [999999], "confirm": True})
+    assert response.status_code == 200
+    assert response.json()["moved"] == [] and response.json()["skipped"] == ["#999999: not approved for cleanup"]
+
+
+def test_chat_history_is_limited():
+    turns = [{"question": f"q{i}"} for i in range(7)]
+    assert client.post("/api/chat", json={"question": "x", "history": turns}).status_code == 422

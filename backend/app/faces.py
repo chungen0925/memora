@@ -120,7 +120,7 @@ def detect(image: Image.Image) -> list[Face]:
 def scan_pending(conn: psycopg.Connection, limit: int | None = None) -> ScanReport:
     """Find faces in photos not scanned yet, then match and regroup."""
     rows = conn.execute(
-        "SELECT id, file_path FROM photos WHERE NOT faces_scanned ORDER BY id LIMIT %s", (limit,)
+        "SELECT id, file_path FROM photos WHERE NOT faces_scanned AND trashed_at IS NULL ORDER BY id LIMIT %s", (limit,)
     ).fetchall()
     report = ScanReport()
     for photo_id, file_path in rows:

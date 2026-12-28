@@ -31,6 +31,8 @@ const zh = {
   thinking: ["理解問題", "查詢照片", "整理回答"],
   placeholder: "例如：媽媽在海邊的照片、food photos from Japan",
   send: "送出",
+  newChat: "新對話",
+  followUp: "可以接著追問，例如：只要東京的、有人的就好",
   unknownDate: "日期不明",
   unknownPlace: "地點不明",
   close: "關閉",
@@ -62,7 +64,7 @@ const zh = {
   aiReview: (n: number) => `請 AI 檢查 ${n} 組`,
   aiReviewing: "AI 檢查中…",
   download: "下載清理清單",
-  notice: "刪除功能尚未開放：同意清理只會把照片加入清理清單，原始檔案不會被移動或刪除。",
+  notice: "同意清理只是把照片加入清理清單。要移到資源回收區還需要再確認一次，30 天內都能還原。",
   kind: { duplicate: "重複照片", similar: "連拍相似" } as Record<"duplicate" | "similar", string>,
   byAi: "AI 建議",
   byLocal: "依清晰度與解析度",
@@ -78,6 +80,17 @@ const zh = {
   noGroups: "沒有找到重複或相似的照片。",
   mb: (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`,
   photosN: (n: number) => `${n} 張`,
+  toTrash: (n: number) => `移到資源回收區（${n}）`,
+  confirmTitle: "確定要移到資源回收區嗎？",
+  confirmBody: (n: number, size: string, days: number) =>
+    `${n} 張照片（${size}）會從相簿移到 photos/.trash 資料夾，${days} 天內可以在本頁還原。網頁上不會永久刪除任何照片。`,
+  cancel: "取消",
+  confirmMove: "確認移動",
+  trashTitle: "資源回收區",
+  trashEmpty: "資源回收區是空的。",
+  daysLeft: (n: number) => `${n} 天後可永久刪除`,
+  restore: "還原",
+  skippedNote: (n: number) => `${n} 張沒有移動（未同意清理或檔案不存在）`,
 };
 
 export type Strings = typeof zh;
@@ -111,6 +124,8 @@ const en: Strings = {
   thinking: ["Reading the question", "Searching photos", "Writing the answer"],
   placeholder: "e.g. photos of Mom at the beach, 在日本拍的食物照片",
   send: "Send",
+  newChat: "New chat",
+  followUp: "Ask a follow-up, e.g. only the ones from Tokyo",
   unknownDate: "Unknown date",
   unknownPlace: "Unknown place",
   close: "Close",
@@ -142,7 +157,7 @@ const en: Strings = {
   aiReview: (n: number) => `Ask AI to check ${n} group${n === 1 ? "" : "s"}`,
   aiReviewing: "AI is checking…",
   download: "Download cleanup list",
-  notice: "Deleting is not available yet: approving only adds a photo to the cleanup list. Original files are never moved or deleted.",
+  notice: "Approving only adds a photo to the cleanup list. Moving it to the trash needs one more confirmation, and you can restore it for 30 days.",
   kind: { duplicate: "Duplicates", similar: "Similar shots" },
   byAi: "AI suggestion",
   byLocal: "By sharpness and resolution",
@@ -158,6 +173,17 @@ const en: Strings = {
   noGroups: "No duplicate or similar photos found.",
   mb: (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`,
   photosN: (n: number) => `${n} photo${n === 1 ? "" : "s"}`,
+  toTrash: (n: number) => `Move to trash (${n})`,
+  confirmTitle: "Move these photos to the trash?",
+  confirmBody: (n: number, size: string, days: number) =>
+    `${n} photo${n === 1 ? "" : "s"} (${size}) will move out of your library into the photos/.trash folder. You can restore them here for ${days} days. Nothing is deleted for good from the web page.`,
+  cancel: "Cancel",
+  confirmMove: "Move to trash",
+  trashTitle: "Trash",
+  trashEmpty: "The trash is empty.",
+  daysLeft: (n: number) => `Can be purged in ${n} day${n === 1 ? "" : "s"}`,
+  restore: "Restore",
+  skippedNote: (n: number) => `${n} not moved (not approved, or file missing)`,
 };
 
 export const STRINGS: Record<Lang, Strings> = { zh, en };
