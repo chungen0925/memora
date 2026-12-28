@@ -1,13 +1,15 @@
 # Memora
 
-個人照片查詢 Agent。
+協助你管理龐大個人照片庫的 AI agent：用一句話找到照片、認得照片裡的人，並找出重複與相似的照片，建議可以清掉哪些。
 
 
 用一句話找照片：「2025 年夏天拍的照片」「有夕陽的海邊照」「媽媽在海邊的照片」，或用英文問 "food photos taken in Japan"。
 
 Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL，畫面內容走向量搜尋，兩種都有就先篩選再依語意排序；查不到時自動放寬一次條件，並說明放寬了什麼。問題可以用中文或英文，回答跟著問題的語言。
 
-照片裡的臉會在本機偵測並分組，替一張臉取名字之後，長得像的臉會自動套上同一個名字。原始規格見 [photo-agent-project-spec.md](photo-agent-project-spec.md)。
+照片裡的臉會在本機偵測並分組，替一張臉取名字之後，長得像的臉會自動套上同一個名字。
+
+**智慧清理建議**：找出重複的照片（縮小、重新存檔、調亮的副本）和幾秒內連拍的相似照片，每組建議保留哪一張，Claude 會看過照片並說明每一張的理由（例如「明顯模糊」「右側人物被切邊」）。Memora 不會自動刪除任何照片：每一張都要你按下同意，才會列入清理清單。原始規格見 [photo-agent-project-spec.md](photo-agent-project-spec.md)。
 
 ![首頁](docs/screenshots/00-home.png)
 
@@ -20,6 +22,7 @@ Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL�
 | 在日本拍的食物照片 | mixed → 先篩日本，再語意排序 | 日本拍的、畫面有食物的照片 |
 | 2025 年在京都拍的照片 | 查不到 → 放寬一次 | 改成不限年份，回答開頭說明放寬了什麼 |
 | Food photos taken in Japan | 英文問題，同樣走 mixed | 用英文回答 |
+| 清理頁 | 重複 + 連拍分組 → Claude 看圖挑選 | 每組一張建議保留、其餘建議清理，附理由；同意後才列入清單 |
 | 有媽媽的照片 | 人物 → SQL | 只回傳有被標成「媽媽」的臉的照片；還沒有人叫這個名字時，會提醒到「人物」頁命名 |
 
 <details open>
@@ -29,6 +32,7 @@ Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL�
 ![有夕陽的海邊照](docs/screenshots/02.png)
 ![在日本拍的食物照片](docs/screenshots/03.png)
 ![2025 年在京都，自動放寬](docs/screenshots/04.png)
+![智慧清理建議](docs/screenshots/05-cleanup.png)
 
 </details>
 
@@ -70,6 +74,8 @@ flowchart LR
     F --> FD["本機人臉偵測 YuNet<br/>+ 人臉向量 SFace 128 維"]
     FD --> GR["分組相似的臉<br/>比對已命名的人"]
     GR --> FDB[("faces / persons 表")]
+    T --> Q["本機量測<br/>感知雜湊、清晰度、尺寸"]
+    Q --> CL["清理建議<br/>分組 → Claude 挑選 → 使用者同意"]
 ```
 
 | 層 | 技術 | 位置 |
@@ -82,6 +88,7 @@ flowchart LR
 | 資料庫 | PostgreSQL 17 + pgvector | [001_photos.sql](backend/db/init/001_photos.sql) |
 | 匯入 | Pillow、pillow-heif、reverse_geocoder | [ingest.py](backend/app/ingest.py)、[exif.py](backend/app/exif.py)、[vision.py](backend/app/vision.py) |
 | 人臉 | OpenCV YuNet（偵測）+ SFace（辨識），本機執行 | [faces.py](backend/app/faces.py)、[002_faces.sql](backend/db/init/002_faces.sql) |
+| 清理 | 感知雜湊（DCT pHash）、Laplacian 清晰度、Claude 看圖挑選 | [cleanup.py](backend/app/cleanup.py)、[003_cleanup.sql](backend/db/init/003_cleanup.sql) |
 
 ## 技術決策
 
@@ -103,6 +110,14 @@ flowchart LR
 - **名字由使用者決定**：程式只負責「這幾張臉長得像」，替一張臉命名後，其他照片裡夠像的臉自動套用。配錯時在人物頁點掉，那張臉之後就不會再被自動命名。
 - **找人走 SQL**：「有媽媽的照片」是精確條件，跟日期、國家一樣放在 WHERE；放寬條件時永遠保留人物。
 
+**智慧清理怎麼判斷？**
+
+- **重複**：每張縮圖算 64 位元的感知雜湊（DCT pHash），差 8 個位元以內就是同一張照片，不管拍攝時間差多久。縮小、重新壓縮、調亮的副本都抓得到。
+- **連拍相似**：拍攝時間相差 2 分鐘內，而且雜湊差 20 個位元以內。範例照片庫裡最接近的兩張無關照片差 18 個位元，但拍攝時間差好幾年，所以時間條件是必要的。
+- **先本機挑、再請 Claude 看**：本機依清晰度（Laplacian 變異數）和解析度先挑一張；按「請 AI 檢查」後，Claude Haiku 看同一組的縮圖，挑出值得保留的（閉眼、切邊、模糊這些數字看不出來），每張附中英文理由。結果依「這組有哪幾張照片」快取，不會重複付費。
+- **重複照片優先保留原檔**：清晰度數字會被亮度和對比影響，所以提示詞要 Claude 優先保留解析度最高、檔案最大的原始檔。
+- **一定要使用者同意**：Claude 至少保留每組一張；使用者可以整組同意、逐張改成保留，或復原。同意的照片只會進入清理清單（可下載成文字檔），原始檔案不會被移動或刪除。
+
 **中英文都能問**：照片描述是繁體中文，所以不管問題是哪種語言，Claude 規劃時都把畫面內容翻成繁中再轉向量，查詢語言和資料語言一致；地名一律轉英文對資料庫。回答和「Agent 的理解」用問題本身的語言（人名不算）。
 
 **隱私**：照片原檔只讀不改，也不上傳。傳給 Claude 的是長邊 1024px、已移除 EXIF（含 GPS）的縮圖。地名反查用離線資料庫，embedding 也在本機計算。
@@ -115,7 +130,7 @@ flowchart LR
 - 新增 `country_code` 欄位，查「日本」用國家碼比對，不靠地名字串。
 - `file_path` 加上 UNIQUE，用來跳過已匯入的照片。
 - Python 固定 3.12，AI 套件對更新版本的支援還不完整。
-- 新增人臉辨識與人物搜尋（spec 沒有），以及中英文問題。
+- 新增人臉辨識與人物搜尋、智慧清理建議（spec 沒有），以及中英文問題。
 
 ## 啟動
 
@@ -127,6 +142,7 @@ cp .env.example .env              # 第一次才需要，改掉資料庫密碼
 docker compose up -d --wait
 # 既有的資料庫要補上人臉的資料表（新建的容器會自動建立）：
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/002_faces.sql
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/003_cleanup.sql
 
 # 2. Claude API 登入
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
@@ -137,6 +153,7 @@ uv run python -m app.ingest ../photos     # EXIF、地名、縮圖
 uv run python -m app.vision               # Claude 標籤
 uv run python -m app.embedding            # 本機向量
 uv run python -m app.faces                # 本機人臉偵測與分組
+uv run python -m app.cleanup              # 本機量測與分組；加 --review 請 Claude 看圖挑選
 
 # 4. 後端（port 8010）
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
@@ -162,7 +179,8 @@ uv run pytest -m demo    # 四個 demo 問題各用中文、英文問一次，�
 | [test_embedding.py](backend/tests/test_embedding.py) | 向量維度與正規化、中文問題找到對的描述 |
 | [test_agent.py](backend/tests/test_agent.py) | 三條路線、混合先篩選、放寬最多一次、萬用字元當一般文字、人物條件、放寬不丟人物、沒命名的人不放寬（假 Claude） |
 | [test_faces.py](backend/tests/test_faces.py) | 相似的臉分成一組、同一張照片不合併、門檻、命名後自動套用、名字不分大小寫、手動移除後不再自動命名、真實照片鏡像縮小後仍認得出同一張臉 |
-| [test_api.py](backend/tests/test_api.py) | 縮圖、輸入驗證、`/ingest` 只能讀 photos/ 底下、人物 API 與臉部裁切 |
+| [test_cleanup.py](backend/tests/test_cleanup.py) | 雜湊抓得到縮小/壓縮/調亮的副本、不同照片距離夠遠、模糊降低清晰度、重複不看時間、連拍要時間接近、挑最大副本與最清晰的連拍、Claude 理由不出現照片編號、至少保留一張、同意→清單→復原、照片不會被刪 |
+| [test_api.py](backend/tests/test_api.py) | 縮圖、輸入驗證、`/ingest` 只能讀 photos/ 底下、人物 API 與臉部裁切、清理 API |
 | [test_demo.py](backend/tests/test_demo.py) | spec 的四個 demo 問題，中英文各一次，並檢查回答語言 |
 
 ## 已知限制
@@ -174,6 +192,14 @@ uv run pytest -m demo    # 四個 demo 問題各用中文、英文問一次，�
 - 範例照片裡每個人只出現一次，看不出跨照片認人的效果；放幾張自己或家人的照片進去才看得到。
 - 背景路人（小於 40px 的臉）不會被辨識；側臉、戴口罩、小孩長大後的臉也可能認不出來。
 - `python -m app.faces --rescan` 會重新偵測所有照片，已取的名字會清掉。
+- 範例照片庫本身沒有重複照片，`photos/cleanup-demo/` 是用範例照片做出的副本與模擬連拍（說明在該資料夾的 README.txt），換成自己的照片後可以刪掉。
+- 分組是兩兩比對，幾千張以內沒問題；照片到數萬張時要改用雜湊分桶。
+
+## 未來規劃
+
+- **刪除功能（需使用者確認）**：把清理清單上的照片移到專案內的資源回收資料夾，保留 30 天可以還原；執行前顯示張數與總大小，再次確認才動手。Memora 不會在沒有同意的情況下刪除任何檔案。
+- 清理類型再擴充：螢幕截圖、文件照片、過暗或過曝的照片。
+- 在聊天框直接問「幫我找重複的照片」，由 agent 帶到清理頁。
 
 ## 專案結構
 

@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -67,3 +69,42 @@ class NameFacesRequest(BaseModel):
 
 class FaceIdsRequest(BaseModel):
     face_ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class CleanupPhoto(BaseModel):
+    id: int
+    file_path: str
+    taken_at: datetime | None
+    width: int | None
+    height: int | None
+    file_bytes: int | None
+    suggestion: str  # keep | remove
+    reason_zh: str
+    reason_en: str
+    decision: str | None  # remove (approved for the list) | keep | None (not decided)
+
+
+class CleanupGroup(BaseModel):
+    key: str
+    kind: str  # duplicate | similar
+    reviewed: bool  # True when Claude made the suggestion, False for the local pick
+    photos: list[CleanupPhoto]
+
+
+class CleanupSummary(BaseModel):
+    groups: int
+    suggested: int  # photos suggested for cleanup and not decided yet
+    suggested_bytes: int
+    approved: int  # photos the user approved for the cleanup list
+    approved_bytes: int
+    unreviewed: int  # groups Claude has not looked at
+
+
+class CleanupResponse(BaseModel):
+    summary: CleanupSummary
+    groups: list[CleanupGroup]
+
+
+class CleanupDecision(BaseModel):
+    photo_ids: list[int] = Field(min_length=1, max_length=500)
+    decision: Literal["remove", "keep"] | None  # None takes the decision back

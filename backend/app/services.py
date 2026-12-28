@@ -8,12 +8,23 @@ import psycopg
 
 from PIL import Image
 
-from app import embedding, faces, repository, vision
+from app import cleanup, embedding, faces, repository, vision
 from app.agent import build_graph
 from app.claude import ClaudeLlm
 from app.config import settings
 from app.ingest import THUMB_DIR, ingest_folder
-from app.schemas import ChatResponse, FaceGroup, IngestResponse, PeopleResponse, Person, PhotoOut
+from app.schemas import (
+    ChatResponse,
+    CleanupGroup,
+    CleanupPhoto,
+    CleanupResponse,
+    CleanupSummary,
+    FaceGroup,
+    IngestResponse,
+    PeopleResponse,
+    Person,
+    PhotoOut,
+)
 
 FACE_CROP_SIZE = 160
 
@@ -59,6 +70,7 @@ def ingest(conn: psycopg.Connection, client: anthropic.Anthropic, folder: str) -
     labels = vision.label_pending(conn, client)
     embedded = embedding.embed_pending(conn)
     scan = faces.scan_pending(conn)
+    cleanup.measure_pending(conn)
     return IngestResponse(
         added=report.added,
         skipped=report.skipped,
@@ -105,3 +117,64 @@ def face_crop(conn: psycopg.Connection, face_id: int) -> bytes | None:
     out = io.BytesIO()
     crop.save(out, "JPEG", quality=88)
     return out.getvalue()
+
+
+
+def _shown_path(file_path: str) -> str:
+    return _photo_out({"id": 0, "file_path": file_path, "taken_at": None, "place_name": None}).file_path
+
+
+def cleanup_suggestions(conn: psycopg.Connection) -> CleanupResponse:
+    """Groups of duplicate or similar photos with a suggestion and the user's decision."""
+    decided = cleanup.decisions(conn)
+    groups, summary = [], CleanupSummary(groups=0, suggested=0, suggested_bytes=0, approved=0, approved_bytes=0, unreviewed=0)
+    for group in cleanup.suggestions(conn):
+        photos = []
+        for p in sorted(group.photos, key=lambda p: (p["id"] not in group.keep_ids, p["id"])):
+            suggestion = "keep" if p["id"] in group.keep_ids else "remove"
+            decision = decided.get(p["id"])
+            size = p["file_bytes"] or 0
+            if decision == "remove":
+                summary.approved += 1
+                summary.approved_bytes += size
+            elif decision is None and suggestion == "remove":
+                summary.suggested += 1
+                summary.suggested_bytes += size
+            reason = group.reasons.get(p["id"], {})
+            photos.append(
+                CleanupPhoto(
+                    id=p["id"],
+                    file_path=_shown_path(p["file_path"]),
+                    taken_at=p["taken_at"],
+                    width=p["width"],
+                    height=p["height"],
+                    file_bytes=p["file_bytes"],
+                    suggestion=suggestion,
+                    reason_zh=reason.get("zh", ""),
+                    reason_en=reason.get("en", ""),
+                    decision=decision,
+                )
+            )
+        groups.append(CleanupGroup(key=group.key, kind=group.kind, reviewed=group.reviewed, photos=photos))
+        summary.unreviewed += not group.reviewed
+    summary.groups = len(groups)
+    return CleanupResponse(summary=summary, groups=groups)
+
+
+def cleanup_review(conn: psycopg.Connection, client: anthropic.Anthropic) -> CleanupResponse:
+    conn.autocommit = True
+    cleanup.review_pending(conn, client)
+    return cleanup_suggestions(conn)
+
+
+def cleanup_decide(conn: psycopg.Connection, photo_ids: list[int], decision: str | None) -> CleanupResponse:
+    conn.autocommit = True
+    cleanup.decide(conn, photo_ids, decision)
+    return cleanup_suggestions(conn)
+
+
+def cleanup_list(conn: psycopg.Connection) -> str:
+    """The approved cleanup list as text: one photo path per line. Deletes nothing."""
+    paths = [_shown_path(p) for p in cleanup.approved_paths(conn)]
+    header = f"# Memora cleanup list: {len(paths)} photos approved for removal (nothing has been deleted)\n"
+    return header + "".join(f"{path}\n" for path in paths)

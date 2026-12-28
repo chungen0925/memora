@@ -114,3 +114,11 @@ export const ApertureIcon = () => (
     <path d="M14.3 3.3 9.5 11.6M20.7 9.5h-9.6M18.4 18.2l-4.8-8.3M9.7 20.7l4.8-8.3M3.3 14.5h9.6M5.6 5.8l4.8 8.3" />
   </Icon>
 );
+
+export const CleanIcon = () => (
+  <Icon>
+    <rect x="3" y="7" width="12" height="12" rx="2" />
+    <path d="M7 3h12a2 2 0 0 1 2 2v12" />
+    <path d="m6.5 13 2 2 3.5-4" />
+  </Icon>
+);

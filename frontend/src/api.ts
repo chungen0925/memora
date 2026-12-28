@@ -79,3 +79,41 @@ export const unnameFaces = (face_ids: number[]) => post<People>("/api/people/unn
 
 export const thumbUrl = (id: number) => `/api/photos/${id}/thumb`;
 export const faceUrl = (id: number) => `/api/faces/${id}/crop`;
+
+export interface CleanupPhoto {
+  id: number;
+  file_path: string;
+  taken_at: string | null;
+  width: number | null;
+  height: number | null;
+  file_bytes: number | null;
+  suggestion: "keep" | "remove";
+  reason_zh: string;
+  reason_en: string;
+  decision: "keep" | "remove" | null;
+}
+
+export interface CleanupGroup {
+  key: string;
+  kind: "duplicate" | "similar";
+  reviewed: boolean;
+  photos: CleanupPhoto[];
+}
+
+export interface Cleanup {
+  summary: {
+    groups: number;
+    suggested: number;
+    suggested_bytes: number;
+    approved: number;
+    approved_bytes: number;
+    unreviewed: number;
+  };
+  groups: CleanupGroup[];
+}
+
+export const getCleanup = () => request<Cleanup>("/api/cleanup");
+export const reviewCleanup = () => post<Cleanup>("/api/cleanup/review", {});
+export const decideCleanup = (photo_ids: number[], decision: "keep" | "remove" | null) =>
+  post<Cleanup>("/api/cleanup/decide", { photo_ids, decision });
+export const cleanupListUrl = "/api/cleanup/list.txt";

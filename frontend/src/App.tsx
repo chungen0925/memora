@@ -4,6 +4,7 @@ import {
   ApertureIcon,
   CalendarIcon,
   ChevronIcon,
+  CleanIcon,
   CloseIcon,
   DatabaseIcon,
   GlobeIcon,
@@ -17,6 +18,7 @@ import {
   SparkIcon,
 } from "./Icons";
 import { EXAMPLES, Lang, STRINGS, Strings } from "./i18n";
+import CleanupView from "./CleanupView";
 import PeopleView from "./PeopleView";
 
 interface Turn {
@@ -26,7 +28,7 @@ interface Turn {
   error?: string;
 }
 
-type Tab = "search" | "people";
+type Tab = "search" | "people" | "cleanup";
 
 const ROUTE_ICON: Record<Route, () => React.JSX.Element> = {
   metadata: DatabaseIcon,
@@ -279,6 +281,10 @@ export default function App() {
             <PeopleIcon />
             {t.tabPeople}
           </button>
+          <button type="button" className={tab === "cleanup" ? "on" : ""} onClick={() => setTab("cleanup")}>
+            <CleanIcon />
+            {t.tabCleanup}
+          </button>
         </nav>
         <button
           type="button"
@@ -292,6 +298,8 @@ export default function App() {
 
       {tab === "people" ? (
         <PeopleView t={t} onSearch={(name) => void submit(t.personQuery(name))} />
+      ) : tab === "cleanup" ? (
+        <CleanupView lang={lang} t={t} />
       ) : (
         <main className="search">
           {turns.length === 0 && (

@@ -81,3 +81,23 @@ def test_face_crop_is_a_jpeg():
         pytest.skip("no faces scanned yet")
     response = client.get(f"/api/faces/{row[0]}/crop")
     assert response.status_code == 200 and response.content[:3] == b"\xff\xd8\xff"
+
+
+def test_cleanup_lists_groups_and_summary():
+    response = client.get("/api/cleanup")
+    assert response.status_code == 200
+    assert set(response.json()) == {"summary", "groups"}
+
+
+@pytest.mark.parametrize(
+    "body", [{}, {"photo_ids": [], "decision": "remove"}, {"photo_ids": [1], "decision": "delete"}]
+)
+def test_cleanup_decide_rejects_bad_input(body):
+    assert client.post("/api/cleanup/decide", json=body).status_code == 422
+
+
+def test_cleanup_list_is_a_text_download():
+    response = client.get("/api/cleanup/list.txt")
+    assert response.status_code == 200
+    assert response.text.startswith("# Memora cleanup list")
+    assert "attachment" in response.headers["content-disposition"]

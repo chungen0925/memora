@@ -6,7 +6,7 @@ from functools import lru_cache
 import anthropic
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from app import repository, services
 from app.db import connect
@@ -14,6 +14,8 @@ from app.ingest import THUMB_DIR
 from app.schemas import (
     ChatRequest,
     ChatResponse,
+    CleanupDecision,
+    CleanupResponse,
     FaceIdsRequest,
     IngestRequest,
     IngestResponse,
@@ -91,3 +93,34 @@ def face_crop(face_id: int, conn: psycopg.Connection = Depends(get_conn)) -> Res
     if crop is None:
         raise HTTPException(404, "face not found")
     return Response(crop, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+
+
+@router.get("/cleanup", response_model=CleanupResponse)
+def cleanup_suggestions(conn: psycopg.Connection = Depends(get_conn)) -> CleanupResponse:
+    return services.cleanup_suggestions(conn)
+
+
+@router.post("/cleanup/review", response_model=CleanupResponse)
+def cleanup_review(
+    conn: psycopg.Connection = Depends(get_conn),
+    claude: anthropic.Anthropic = Depends(get_claude),
+) -> CleanupResponse:
+    try:
+        return services.cleanup_review(conn, claude)
+    except anthropic.AuthenticationError:
+        raise HTTPException(503, "Claude API 登入失效，請在終端機執行 ant auth login / Claude API sign-in expired: run ant auth login")
+    except (anthropic.APIConnectionError, anthropic.APIStatusError):
+        raise HTTPException(502, "Claude API 暫時無法回應，請稍後再試 / Claude API is not responding, please try again")
+
+
+@router.post("/cleanup/decide", response_model=CleanupResponse)
+def cleanup_decide(body: CleanupDecision, conn: psycopg.Connection = Depends(get_conn)) -> CleanupResponse:
+    return services.cleanup_decide(conn, body.photo_ids, body.decision)
+
+
+@router.get("/cleanup/list.txt", response_class=PlainTextResponse)
+def cleanup_list(conn: psycopg.Connection = Depends(get_conn)) -> PlainTextResponse:
+    return PlainTextResponse(
+        services.cleanup_list(conn),
+        headers={"Content-Disposition": 'attachment; filename="memora-cleanup-list.txt"'},
+    )
