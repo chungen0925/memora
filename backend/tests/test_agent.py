@@ -33,12 +33,20 @@ PHOTOS = [
 @pytest.fixture
 def conn():
     connection = connect()
-    connection.execute("CREATE TEMP TABLE photos (LIKE public.photos INCLUDING ALL)")
+    for table in ("photos", "persons", "faces"):
+        connection.execute(f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING ALL)")
     for path, taken, cc, place, desc, vec in PHOTOS:
         connection.execute(
             "INSERT INTO photos (file_path, taken_at, country_code, place_name, ai_description, ai_tags, embedding)"
             " VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (path, taken, cc, place, desc, desc, vec),
+        )
+    mom = connection.execute("INSERT INTO persons (name) VALUES ('媽媽') RETURNING id").fetchone()[0]
+    for path in ("kyoto-food", "hawaii-beach"):
+        connection.execute(
+            "INSERT INTO faces (photo_id, box_x, box_y, box_w, box_h, score, embedding, person_id)"
+            " SELECT id, 0, 0, 0.1, 0.1, 0.9, %s, %s FROM photos WHERE file_path = %s",
+            (np.ones(128), mom, path),
         )
     yield connection
     connection.rollback()
@@ -59,15 +67,16 @@ class FakeLlm:
         self.keyword = keyword
         self.calls = []
 
-    def plan(self, question, today, previous):
+    def plan(self, question, today, previous, people):
         self.calls.append(("plan", previous is not None))
+        self.people = people
         return self.plans.pop(0)
 
     def judge(self, query, candidates):
         self.calls.append(("judge", len(candidates)))
         return [c["id"] for c in candidates if self.keyword in c["description"]]
 
-    def answer(self, question, plan, relaxed, photos):
+    def answer(self, question, plan, relaxed, photos, people):
         self.calls.append(("answer", relaxed))
         return f"{len(photos)} photos"
 
@@ -130,3 +139,39 @@ def test_place_filter_treats_wildcards_as_text(conn):
 def test_bad_dates_from_claude_are_ignored():
     plan = SearchPlan(route="metadata", date_from="summer", date_to="2025-02-30", country_code="jpn", note="")
     assert plan.filters() == Filters(country_code="JP")
+
+
+def test_person_filter_finds_photos_with_that_face(conn):
+    llm = FakeLlm(SearchPlan(route="metadata", people=["媽媽"], note=""))
+    state = run(conn, llm)
+    assert set(paths(conn, state["photo_ids"])) == {"kyoto-food", "hawaii-beach"}
+    assert llm.people == ["媽媽"]  # Claude is told which names exist
+
+
+def test_person_name_matches_case_insensitively_and_combines_with_place(conn):
+    llm = FakeLlm(SearchPlan(route="metadata", people=["媽媽"], country_code="JP", note=""))
+    assert paths(conn, run(conn, llm)["photo_ids"]) == ["kyoto-food"]
+
+
+def test_relaxing_keeps_the_person(conn):
+    strict = SearchPlan(route="metadata", people=["媽媽"], date_from="2025-01-01", date_to="2025-12-31", note="")
+    dropped = SearchPlan(route="metadata", note="不限年份")  # Claude forgot the person
+    state = run(conn, FakeLlm(strict, dropped))
+    assert state["attempts"] == 1
+    assert state["plan"].people == ["媽媽"]
+    assert set(paths(conn, state["photo_ids"])) == {"kyoto-food", "hawaii-beach"}
+
+
+def test_unknown_person_is_not_relaxed(conn):
+    llm = FakeLlm(SearchPlan(route="metadata", people=["Grandpa"], note=""))
+    state = run(conn, llm)
+    assert state["photo_ids"] == [] and state["attempts"] == 0
+    assert [c[0] for c in llm.calls] == ["plan", "answer"]
+
+
+def test_photos_carry_the_names_of_people_in_them(conn):
+    from app.repository import get_photos
+
+    ids = [row[0] for row in conn.execute("SELECT id FROM photos ORDER BY file_path")]
+    people = {p["file_path"]: p["people"] for p in get_photos(conn, ids)}
+    assert people["kyoto-food"] == ["媽媽"] and people["tokyo-food"] == []

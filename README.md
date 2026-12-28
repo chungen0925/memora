@@ -1,8 +1,13 @@
-# 個人照片查詢 Agent
+# Memora
 
-用一句話找照片：「2025 年夏天拍的照片」「有夕陽的海邊照」「在日本拍的食物照片」。
+個人照片查詢 Agent。
 
-Agent 會先判斷問題在問什麼：時間、地點走 SQL，畫面內容走向量搜尋，兩種都有就先篩選再依語意排序；查不到時自動放寬一次條件，並說明放寬了什麼。原始規格見 [photo-agent-project-spec.md](photo-agent-project-spec.md)。
+
+用一句話找照片：「2025 年夏天拍的照片」「有夕陽的海邊照」「媽媽在海邊的照片」，或用英文問 "food photos taken in Japan"。
+
+Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL，畫面內容走向量搜尋，兩種都有就先篩選再依語意排序；查不到時自動放寬一次條件，並說明放寬了什麼。問題可以用中文或英文，回答跟著問題的語言。
+
+照片裡的臉會在本機偵測並分組，替一張臉取名字之後，長得像的臉會自動套上同一個名字。原始規格見 [photo-agent-project-spec.md](photo-agent-project-spec.md)。
 
 ![首頁](docs/screenshots/00-home.png)
 
@@ -14,6 +19,8 @@ Agent 會先判斷問題在問什麼：時間、地點走 SQL，畫面內容走�
 | 有夕陽的海邊照 | semantic → 向量搜尋 + Claude 判斷 | 只回傳真的有夕陽的照片 |
 | 在日本拍的食物照片 | mixed → 先篩日本，再語意排序 | 日本拍的、畫面有食物的照片 |
 | 2025 年在京都拍的照片 | 查不到 → 放寬一次 | 改成不限年份，回答開頭說明放寬了什麼 |
+| Food photos taken in Japan | 英文問題，同樣走 mixed | 用英文回答 |
+| 有媽媽的照片 | 人物 → SQL | 只回傳有被標成「媽媽」的臉的照片；還沒有人叫這個名字時，會提醒到「人物」頁命名 |
 
 <details open>
 <summary>截圖</summary>
@@ -36,7 +43,7 @@ flowchart LR
 
     subgraph G["LangGraph agent"]
         direction LR
-        C["classify<br/>Claude 規劃搜尋條件"] -->|metadata| S["query_sql<br/>時間 / 國家 / 城市"]
+        C["classify<br/>Claude 規劃搜尋條件"] -->|metadata| S["query_sql<br/>時間 / 國家 / 城市 / 人物"]
         C -->|semantic / mixed| V["query_vector<br/>mixed 先篩選再排序"]
         S --> M["combine<br/>Claude 判斷哪些真的相關"]
         V --> M
@@ -60,6 +67,9 @@ flowchart LR
     H --> EM["本機 embedding<br/>384 維"]
     R --> DB[("photos 表")]
     EM --> DB
+    F --> FD["本機人臉偵測 YuNet<br/>+ 人臉向量 SFace 128 維"]
+    FD --> GR["分組相似的臉<br/>比對已命名的人"]
+    GR --> FDB[("faces / persons 表")]
 ```
 
 | 層 | 技術 | 位置 |
@@ -71,6 +81,7 @@ flowchart LR
 | Embedding | `intfloat/multilingual-e5-small`，本機執行 | [embedding.py](backend/app/embedding.py) |
 | 資料庫 | PostgreSQL 17 + pgvector | [001_photos.sql](backend/db/init/001_photos.sql) |
 | 匯入 | Pillow、pillow-heif、reverse_geocoder | [ingest.py](backend/app/ingest.py)、[exif.py](backend/app/exif.py)、[vision.py](backend/app/vision.py) |
+| 人臉 | OpenCV YuNet（偵測）+ SFace（辨識），本機執行 | [faces.py](backend/app/faces.py)、[002_faces.sql](backend/db/init/002_faces.sql) |
 
 ## 技術決策
 
@@ -84,6 +95,16 @@ flowchart LR
 
 **為什麼用 Haiku？** 標籤和查詢規劃都是簡單任務。實測 Haiku 看一張縮圖約 1,600 個輸入 token，每張不到 0.01 台幣；一次查詢呼叫 2～4 次 Claude，約 0.003 美元。模型名稱是設定值，品質不夠時改一行就能換成 Sonnet 或 Opus。
 
+**人臉辨識怎麼做？** 用 OpenCV 內建的 YuNet 找臉、SFace 把每張臉轉成 128 維向量，存在 pgvector。模型檔共約 39 MB，第一次執行時下載並核對 SHA-256；授權是 MIT / Apache 2.0，pip 直接安裝，不用編譯 dlib。Claude 不做人臉辨識，臉也不送到雲端。
+
+- **只用夠大的臉**：偵測時用長邊 2048px 的原圖，小於 40px 的臉丟掉。實測保留小臉時，陌生人之間有 82 對被判成同一人；丟掉之後剩 1 對。
+- **門檻 0.42**：SFace 官方建議的餘弦相似度是 0.363，但範例照片庫的陌生人最高到 0.395，所以拉高一點。
+- **同一張照片不會出現同一個人兩次**：分組時兩張臉在同一張照片就不合併；自動命名時，一張照片裡同一個名字只給最像的那張臉。
+- **名字由使用者決定**：程式只負責「這幾張臉長得像」，替一張臉命名後，其他照片裡夠像的臉自動套用。配錯時在人物頁點掉，那張臉之後就不會再被自動命名。
+- **找人走 SQL**：「有媽媽的照片」是精確條件，跟日期、國家一樣放在 WHERE；放寬條件時永遠保留人物。
+
+**中英文都能問**：照片描述是繁體中文，所以不管問題是哪種語言，Claude 規劃時都把畫面內容翻成繁中再轉向量，查詢語言和資料語言一致；地名一律轉英文對資料庫。回答和「Agent 的理解」用問題本身的語言（人名不算）。
+
 **隱私**：照片原檔只讀不改，也不上傳。傳給 Claude 的是長邊 1024px、已移除 EXIF（含 GPS）的縮圖。地名反查用離線資料庫，embedding 也在本機計算。
 
 ### 與原始 spec 的差異
@@ -94,6 +115,7 @@ flowchart LR
 - 新增 `country_code` 欄位，查「日本」用國家碼比對，不靠地名字串。
 - `file_path` 加上 UNIQUE，用來跳過已匯入的照片。
 - Python 固定 3.12，AI 套件對更新版本的支援還不完整。
+- 新增人臉辨識與人物搜尋（spec 沒有），以及中英文問題。
 
 ## 啟動
 
@@ -103,6 +125,8 @@ flowchart LR
 # 1. 資料庫（port 5434）
 cp .env.example .env              # 第一次才需要，改掉資料庫密碼
 docker compose up -d --wait
+# 既有的資料庫要補上人臉的資料表（新建的容器會自動建立）：
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/002_faces.sql
 
 # 2. Claude API 登入
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
@@ -112,6 +136,7 @@ cd backend
 uv run python -m app.ingest ../photos     # EXIF、地名、縮圖
 uv run python -m app.vision               # Claude 標籤
 uv run python -m app.embedding            # 本機向量
+uv run python -m app.faces                # 本機人臉偵測與分組
 
 # 4. 後端（port 8010）
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
@@ -127,7 +152,7 @@ cd frontend && npm install && npm run dev
 ```sh
 cd backend
 uv run pytest            # 單元與整合測試，不呼叫 Claude、不花錢（需要資料庫）
-uv run pytest -m demo    # 四個 demo 問題端到端驗收，會呼叫 Claude（約 0.01 美元）
+uv run pytest -m demo    # 四個 demo 問題各用中文、英文問一次，會呼叫 Claude（約 0.02 美元）
 ```
 
 | 測試 | 涵蓋 |
@@ -135,9 +160,10 @@ uv run pytest -m demo    # 四個 demo 問題端到端驗收，會呼叫 Claude�
 | [test_ingest.py](backend/tests/test_ingest.py) | EXIF、南緯西經、HEIC、轉正方向、壞檔不中斷、重跑跳過 |
 | [test_vision.py](backend/tests/test_vision.py) | 標籤寫入、拒絕回應不寫入、已標籤不重送（假 client） |
 | [test_embedding.py](backend/tests/test_embedding.py) | 向量維度與正規化、中文問題找到對的描述 |
-| [test_agent.py](backend/tests/test_agent.py) | 三條路線、混合先篩選、放寬最多一次、萬用字元當一般文字（假 Claude） |
-| [test_api.py](backend/tests/test_api.py) | 縮圖、輸入驗證、`/ingest` 只能讀 photos/ 底下 |
-| [test_demo.py](backend/tests/test_demo.py) | spec 的四個 demo 問題 |
+| [test_agent.py](backend/tests/test_agent.py) | 三條路線、混合先篩選、放寬最多一次、萬用字元當一般文字、人物條件、放寬不丟人物、沒命名的人不放寬（假 Claude） |
+| [test_faces.py](backend/tests/test_faces.py) | 相似的臉分成一組、同一張照片不合併、門檻、命名後自動套用、名字不分大小寫、手動移除後不再自動命名、真實照片鏡像縮小後仍認得出同一張臉 |
+| [test_api.py](backend/tests/test_api.py) | 縮圖、輸入驗證、`/ingest` 只能讀 photos/ 底下、人物 API 與臉部裁切 |
+| [test_demo.py](backend/tests/test_demo.py) | spec 的四個 demo 問題，中英文各一次，並檢查回答語言 |
 
 ## 已知限制
 
@@ -145,6 +171,9 @@ uv run pytest -m demo    # 四個 demo 問題端到端驗收，會呼叫 Claude�
 - 地名是英文（`Kyoto`），由 Claude 把「京都」轉成英文再查。
 - `/ingest` 是同步執行，照片多時要等比較久；只在本機使用，也只綁定 127.0.0.1。
 - 目前的 demo 照片是 Wikimedia Commons 的公開照片，正式展示應換成自己的照片庫。
+- 範例照片裡每個人只出現一次，看不出跨照片認人的效果；放幾張自己或家人的照片進去才看得到。
+- 背景路人（小於 40px 的臉）不會被辨識；側臉、戴口罩、小孩長大後的臉也可能認不出來。
+- `python -m app.faces --rescan` 會重新偵測所有照片，已取的名字會清掉。
 
 ## 專案結構
 
@@ -156,5 +185,6 @@ backend/
 frontend/src/     React 介面
 photos/           照片放這裡（不進 git）
 data/thumbs/      縮圖（不進 git）
+data/models/      人臉模型（第一次執行時下載，不進 git）
 docs/             截圖與照片授權
 ```

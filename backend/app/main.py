@@ -4,5 +4,5 @@ from fastapi import FastAPI
 
 from app.routes import router
 
-app = FastAPI(title="Photo Agent")
+app = FastAPI(title="Memora")
 app.include_router(router, prefix="/api")

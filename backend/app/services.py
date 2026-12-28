@@ -1,16 +1,21 @@
 """What the API does, between the HTTP layer and the database."""
 
+import io
 from pathlib import Path
 
 import anthropic
 import psycopg
 
-from app import embedding, repository, vision
+from PIL import Image
+
+from app import embedding, faces, repository, vision
 from app.agent import build_graph
 from app.claude import ClaudeLlm
 from app.config import settings
-from app.ingest import ingest_folder
-from app.schemas import ChatResponse, IngestResponse, PhotoOut
+from app.ingest import THUMB_DIR, ingest_folder
+from app.schemas import ChatResponse, FaceGroup, IngestResponse, PeopleResponse, Person, PhotoOut
+
+FACE_CROP_SIZE = 160
 
 
 class FolderNotAllowed(ValueError):
@@ -53,6 +58,7 @@ def ingest(conn: psycopg.Connection, client: anthropic.Anthropic, folder: str) -
     report = ingest_folder(conn, path)
     labels = vision.label_pending(conn, client)
     embedded = embedding.embed_pending(conn)
+    scan = faces.scan_pending(conn)
     return IngestResponse(
         added=report.added,
         skipped=report.skipped,
@@ -60,4 +66,42 @@ def ingest(conn: psycopg.Connection, client: anthropic.Anthropic, folder: str) -
         labelled=sum(1 for r in labels.results if r.label),
         label_failed=sum(1 for r in labels.results if not r.label),
         embedded=embedded,
+        faces_found=scan.faces,
     )
+
+
+def people(conn: psycopg.Connection) -> PeopleResponse:
+    return PeopleResponse(
+        people=[Person(**row) for row in repository.list_people(conn)],
+        unnamed=[FaceGroup(**row) for row in repository.list_unnamed_groups(conn)],
+    )
+
+
+def name_faces(conn: psycopg.Connection, face_ids: list[int], name: str) -> PeopleResponse:
+    conn.autocommit = True
+    faces.name_faces(conn, face_ids, name)
+    return people(conn)
+
+
+def unname_faces(conn: psycopg.Connection, face_ids: list[int]) -> PeopleResponse:
+    conn.autocommit = True
+    faces.unname_faces(conn, face_ids)
+    return people(conn)
+
+
+def face_crop(conn: psycopg.Connection, face_id: int) -> bytes | None:
+    """A square JPEG of the face with some margin, cut from the thumbnail."""
+    face = repository.get_face(conn, face_id)
+    thumb = THUMB_DIR / f"{face['photo_id']}.jpg" if face else None
+    if thumb is None or not thumb.is_file():
+        return None
+    with Image.open(thumb) as image:
+        width, height = image.size
+        cx = (face["box_x"] + face["box_w"] / 2) * width
+        cy = (face["box_y"] + face["box_h"] / 2) * height
+        half = max(face["box_w"] * width, face["box_h"] * height) * 0.8
+        crop = image.convert("RGB").crop((int(cx - half), int(cy - half), int(cx + half), int(cy + half)))
+    crop = crop.resize((FACE_CROP_SIZE, FACE_CROP_SIZE), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    crop.save(out, "JPEG", quality=88)
+    return out.getvalue()

@@ -9,26 +9,31 @@ from app.config import settings
 
 PLAN_PROMPT = """\
 你是個人相簿的搜尋規劃器。今天是 {today}。把使用者的問題轉成搜尋條件。
+問題可能是中文或英文，兩種都要一樣處理。
+「問題的語言」看句子本身，人名、地名不算（「有 Alice 的照片」是中文問題，"photos of 媽媽" 是英文問題）。
 
 route：
-- metadata：只問時間、地點、相機（例如「2025 年夏天拍的照片」「在京都拍的」）。
-- semantic：只問畫面內容（例如「有夕陽的海邊照」「跟朋友吃飯」）。
-- mixed：同時有時間或地點，又有畫面內容（例如「在日本拍的食物照片」）。
+- metadata：只問時間、地點、相機、照片裡的特定人物（例如「2025 年夏天拍的照片」「在京都拍的」「有媽媽的照片」"photos taken in Kyoto"）。
+- semantic：只問畫面內容（例如「有夕陽的海邊照」「跟朋友吃飯」"beach at sunset"）。
+- mixed：同時有時間、地點或人物，又有畫面內容（例如「在日本拍的食物照片」「媽媽在海邊的照片」"food photos from Japan"）。
 
 規則：
 - 日期用 YYYY-MM-DD，date_to 包含當天。「夏天」= 6/1 到 8/31；「去年」以今天推算；只有年份就是整年。
 - country_code 用 ISO 兩碼（日本 JP、台灣 TW、美國 US）。
 - place 用英文城市或縣名（京都 Kyoto、東京 Tokyo、大阪 Osaka），只有問題提到城市時才填。
-- semantic_query 只寫畫面內容，用繁體中文，不要放時間或地點。metadata 路線留空。
+- semantic_query 只寫畫面內容，一律用繁體中文（照片描述是繁中，英文問題也要翻成繁中），不要放時間、地點或人名。metadata 路線留空。
+- people：問題指名要找的人。使用者替臉取過的名字有：{people}。
+  把問題裡的稱呼對應到清單上的名字（例如清單有「媽媽」，問 "my mom" 或「我媽」就填「媽媽」）；清單上沒有的人照問題原樣填。
+  「有人」「合照」「朋友」這類沒有指名的說法不算，不要填。
 - 問題沒提到的條件一律留空，不要自己加。
-- note：一句話說明你怎麼理解這個問題。"""
+- note：一句話說明你怎麼理解這個問題，用跟問題相同的語言（英文問題就寫英文）。"""
 
 RELAX_PROMPT = """
 
 上一次的條件查不到任何照片：
 {previous}
-請放寬「一個」條件後重新規劃：優先把日期範圍放大或拿掉，其次把城市放寬成國家，最後才放寬畫面內容。
-note 要寫清楚放寬了哪個條件，例如「找不到 2025 年在京都的照片，改成不限年份」。"""
+請放寬「一個」條件後重新規劃：優先把日期範圍放大或拿掉，其次把城市放寬成國家，最後才放寬畫面內容。人物一律保留。
+note 要寫清楚放寬了哪個條件，例如「找不到 2025 年在京都的照片，改成不限年份」，用跟問題相同的語言。"""
 
 JUDGE_PROMPT = """\
 使用者想找：「{query}」
@@ -43,8 +48,8 @@ ANSWER_PROMPT = """\
 {relaxed}找到的照片（最多列 20 張）：
 {photos}
 
-用繁體中文回答，2 到 3 句話：說找到幾張、有什麼共通點或亮點。
-{empty}不要編造照片裡沒有的內容，不要列出檔名或 id。"""
+用跟問題相同的語言回答：中文問題用繁體中文，英文問題用英文。2 到 3 句話：說找到幾張、有什麼共通點或亮點。
+{empty}{unknown}不要編造照片裡沒有的內容，不要列出檔名或 id。"""
 
 
 def _when(photo: dict) -> str:
@@ -56,6 +61,14 @@ def _where(photo: dict) -> str:
     if not photo["place_name"]:
         return "地點不明"
     return f"{photo['place_name']}（國家碼 {photo['country_code']}）"
+
+
+def _who(photo: dict) -> str:
+    return f"（人物：{'、'.join(photo['people'])}）" if photo.get("people") else ""
+
+
+def _names(people: list[str]) -> str:
+    return "、".join(f"「{name}」" for name in people) or "（還沒有）"
 
 
 class ClaudeLlm:
@@ -75,8 +88,10 @@ class ClaudeLlm:
             raise RuntimeError(f"Claude gave no usable output: {response.stop_reason}")
         return response.parsed_output
 
-    def plan(self, question: str, today: date, previous: SearchPlan | None) -> SearchPlan:
-        prompt = PLAN_PROMPT.format(today=today.isoformat())
+    def plan(
+        self, question: str, today: date, previous: SearchPlan | None, people: list[str]
+    ) -> SearchPlan:
+        prompt = PLAN_PROMPT.format(today=today.isoformat(), people=_names(people))
         if previous is not None:
             prompt += RELAX_PROMPT.format(previous=previous.model_dump_json(exclude={"note"}))
         return self._parse(f"{prompt}\n\n問題：{question}", SearchPlan)
@@ -88,16 +103,25 @@ class ClaudeLlm:
         judgement = self._parse(JUDGE_PROMPT.format(query=query, candidates=listing), Judgement)
         return judgement.matching_ids
 
-    def answer(self, question: str, plan: SearchPlan, relaxed: bool, photos: list[dict]) -> str:
+    def answer(
+        self, question: str, plan: SearchPlan, relaxed: bool, photos: list[dict], people: list[str]
+    ) -> str:
         listing = "\n".join(
-            f"- {_when(p)} {_where(p)}：{p['description'] or '沒有描述'}" for p in photos[:20]
+            f"- {_when(p)} {_where(p)}{_who(p)}：{p['description'] or '沒有描述'}" for p in photos[:20]
         ) or "（沒有）"
+        known = {name.lower() for name in people}
+        missing = [name for name in plan.people if name.lower() not in known]
         prompt = ANSWER_PROMPT.format(
             question=question,
             note=plan.note,
             relaxed="原本的條件查不到，已自動放寬一次。回答開頭要先說明放寬了什麼。\n" if relaxed else "",
             photos=listing,
             empty="沒有照片時，說查不到，並建議換個說法或放寬條件。" if not photos else "",
+            unknown=(
+                f"相簿裡還沒有人叫{_names(missing)}：要說明這點，並建議到「人物」頁替那個人的臉取名字。"
+                if missing
+                else ""
+            ),
         )
         response = self.client.messages.create(
             model=self.model,

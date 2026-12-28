@@ -1,13 +1,23 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
-import { ask, ChatResponse, Photo, Route, thumbUrl } from "./api";
-
-const EXAMPLES = ["2025 年夏天拍的照片", "有夕陽的海邊照", "在日本拍的食物照片", "2025 年在京都拍的照片"];
-
-const ROUTE_LABEL: Record<Route, string> = {
-  metadata: "時間地點 · SQL",
-  semantic: "畫面內容 · 向量搜尋",
-  mixed: "混合 · 先篩選再語意排序",
-};
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ask, ChatResponse, Photo, Plan, Route, thumbUrl } from "./api";
+import {
+  ApertureIcon,
+  CalendarIcon,
+  ChevronIcon,
+  CloseIcon,
+  DatabaseIcon,
+  GlobeIcon,
+  ImageIcon,
+  LayersIcon,
+  PeopleIcon,
+  PersonIcon,
+  PinIcon,
+  SearchIcon,
+  SendIcon,
+  SparkIcon,
+} from "./Icons";
+import { EXAMPLES, Lang, STRINGS, Strings } from "./i18n";
+import PeopleView from "./PeopleView";
 
 interface Turn {
   id: number;
@@ -16,153 +26,353 @@ interface Turn {
   error?: string;
 }
 
-function formatDate(value: string | null) {
-  return value ? value.slice(0, 10) : "日期不明";
-}
+type Tab = "search" | "people";
 
-function formatPlace(photo: Photo) {
-  if (!photo.place_name) return "地點不明";
+const ROUTE_ICON: Record<Route, () => React.JSX.Element> = {
+  metadata: DatabaseIcon,
+  semantic: SparkIcon,
+  mixed: LayersIcon,
+};
+
+function formatPlace(photo: Photo, t: Strings) {
+  if (!photo.place_name) return t.unknownPlace;
   return photo.country_code ? `${photo.place_name} · ${photo.country_code}` : photo.place_name;
 }
 
-function Gallery({ photos, onOpen }: { photos: Photo[]; onOpen: (p: Photo) => void }) {
+function dateRange(plan: Plan) {
+  if (plan.date_from && plan.date_to) return `${plan.date_from} → ${plan.date_to}`;
+  return plan.date_from ? `≥ ${plan.date_from}` : plan.date_to ? `≤ ${plan.date_to}` : null;
+}
+
+function PlanChips({ plan, t }: { plan: Plan; t: Strings }) {
+  const chips: [() => React.JSX.Element, string, string][] = [];
+  const range = dateRange(plan);
+  if (range) chips.push([CalendarIcon, t.planDate, range]);
+  if (plan.country_code) chips.push([GlobeIcon, t.planCountry, plan.country_code]);
+  if (plan.place) chips.push([PinIcon, t.planPlace, plan.place]);
+  if (plan.people?.length) chips.push([PersonIcon, t.planPeople, plan.people.join(", ")]);
+  if (plan.semantic_query) chips.push([ImageIcon, t.planContent, plan.semantic_query]);
+  return (
+    <div className="plan">
+      <span className="plan-title">{t.planTitle}</span>
+      <p className="plan-note">{plan.note}</p>
+      {chips.length > 0 && (
+        <div className="chips">
+          {chips.map(([ChipIcon, label, value]) => (
+            <span className="chip" key={label}>
+              <ChipIcon />
+              <span className="chip-label">{label}</span>
+              {value}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Gallery({ photos, onOpen, t }: { photos: Photo[]; onOpen: (i: number) => void; t: Strings }) {
   if (photos.length === 0) return null;
   return (
     <ul className="gallery">
-      {photos.map((photo) => (
-        <li key={photo.id}>
-          <button type="button" onClick={() => onOpen(photo)} aria-label={photo.description ?? "照片"}>
+      {photos.map((photo, i) => (
+        <li key={photo.id} style={{ animationDelay: `${Math.min(i, 12) * 40}ms` }}>
+          <button type="button" onClick={() => onOpen(i)} aria-label={photo.description ?? ""}>
             <img src={thumbUrl(photo.id)} alt={photo.description ?? ""} loading="lazy" />
+            <span className="overlay">
+              {photo.people.length > 0 && (
+                <span className="tags">
+                  {photo.people.map((name) => (
+                    <span key={name} className="tag">
+                      {name}
+                    </span>
+                  ))}
+                </span>
+              )}
+              <span className="meta">
+                <span>{photo.taken_at ? photo.taken_at.slice(0, 10) : t.unknownDate}</span>
+                <span>{formatPlace(photo, t)}</span>
+              </span>
+            </span>
           </button>
-          <span className="caption">
-            {formatDate(photo.taken_at)} · {formatPlace(photo)}
-          </span>
         </li>
       ))}
     </ul>
   );
 }
 
-function Lightbox({ photo, onClose }: { photo: Photo; onClose: () => void }) {
+function Thinking({ t }: { t: Strings }) {
+  const [step, setStep] = useState(0);
   useEffect(() => {
-    const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [onClose]);
+    const timer = window.setInterval(() => setStep((s) => Math.min(s + 1, t.thinking.length - 1)), 1800);
+    return () => window.clearInterval(timer);
+  }, [t]);
   return (
-    <div className="lightbox" role="dialog" aria-modal="true" onClick={onClose}>
-      <figure onClick={(e) => e.stopPropagation()}>
-        <img src={thumbUrl(photo.id)} alt={photo.description ?? ""} />
-        <figcaption>
-          <strong>
-            {formatDate(photo.taken_at)} · {formatPlace(photo)}
-          </strong>
-          <span>{photo.description}</span>
-          <code>{photo.file_path}</code>
-        </figcaption>
-        <button type="button" className="close" onClick={onClose} aria-label="關閉">
-          ×
-        </button>
-      </figure>
+    <div className="card thinking" aria-live="polite">
+      <ol className="steps">
+        {t.thinking.map((label, i) => (
+          <li key={label} className={i < step ? "done" : i === step ? "active" : ""}>
+            <span className="dot" />
+            {label}
+          </li>
+        ))}
+      </ol>
+      <div className="skeleton-grid">
+        {[0, 1, 2, 3].map((i) => (
+          <span key={i} className="skeleton" />
+        ))}
+      </div>
     </div>
   );
 }
 
+function Lightbox({
+  photos,
+  index,
+  onIndex,
+  onClose,
+  t,
+}: {
+  photos: Photo[];
+  index: number;
+  onIndex: (i: number) => void;
+  onClose: () => void;
+  t: Strings;
+}) {
+  const photo = photos[index];
+  const hasPrev = index > 0;
+  const hasNext = index < photos.length - 1;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowLeft" && hasPrev) onIndex(index - 1);
+      if (e.key === "ArrowRight" && hasNext) onIndex(index + 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [index, hasPrev, hasNext, onIndex, onClose]);
+  return (
+    <div className="lightbox" role="dialog" aria-modal="true" onClick={onClose}>
+      <div className="viewer" onClick={(e) => e.stopPropagation()}>
+        <div className="stage">
+          <img key={photo.id} src={thumbUrl(photo.id)} alt={photo.description ?? ""} />
+          {hasPrev && (
+            <button type="button" className="nav prev" onClick={() => onIndex(index - 1)} aria-label={t.previous}>
+              <ChevronIcon left />
+            </button>
+          )}
+          {hasNext && (
+            <button type="button" className="nav next" onClick={() => onIndex(index + 1)} aria-label={t.next}>
+              <ChevronIcon />
+            </button>
+          )}
+        </div>
+        <aside className="details">
+          <span className="counter">
+            {index + 1} / {photos.length}
+          </span>
+          <p className="detail-row">
+            <CalendarIcon />
+            {photo.taken_at ? photo.taken_at.replace("T", " ").slice(0, 16) : t.unknownDate}
+          </p>
+          <p className="detail-row">
+            <PinIcon />
+            {formatPlace(photo, t)}
+          </p>
+          {photo.people.length > 0 && (
+            <p className="detail-row">
+              <PersonIcon />
+              <span className="tags">
+                {photo.people.map((name) => (
+                  <span key={name} className="tag">
+                    {name}
+                  </span>
+                ))}
+              </span>
+            </p>
+          )}
+          {photo.description && <p className="description">{photo.description}</p>}
+          <code>{photo.file_path}</code>
+        </aside>
+        <button type="button" className="close" onClick={onClose} aria-label={t.close}>
+          <CloseIcon />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function initialLang(): Lang {
+  const saved = localStorage.getItem("lang");
+  if (saved === "zh" || saved === "en") return saved;
+  return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
 export default function App() {
+  const [lang, setLang] = useState<Lang>(initialLang);
+  const [tab, setTab] = useState<Tab>("search");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
-  const [opened, setOpened] = useState<Photo | null>(null);
+  const [opened, setOpened] = useState<{ photos: Photo[]; index: number } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const nextId = useRef(0);
+  const t = STRINGS[lang];
+
+  useEffect(() => {
+    localStorage.setItem("lang", lang);
+    document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
+    document.title = t.title;
+  }, [lang, t]);
 
   useEffect(() => {
     // Braces matter: newer browsers return a Promise from scrollIntoView,
     // and React would call a returned value as the effect's cleanup.
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (turns.length) endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [turns]);
 
-  async function submit(text: string) {
-    const q = text.trim();
-    if (!q || busy) return;
-    const id = nextId.current++;
-    setTurns((t) => [...t, { id, question: q }]);
-    setQuestion("");
-    setBusy(true);
-    try {
-      const result = await ask(q);
-      setTurns((t) => t.map((turn) => (turn.id === id ? { ...turn, result } : turn)));
-    } catch (e) {
-      const error = e instanceof Error ? e.message : "發生錯誤";
-      setTurns((t) => t.map((turn) => (turn.id === id ? { ...turn, error } : turn)));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const submit = useCallback(
+    async (text: string) => {
+      const q = text.trim();
+      if (!q || busy) return;
+      const id = nextId.current++;
+      setTab("search");
+      setTurns((all) => [...all, { id, question: q }]);
+      setQuestion("");
+      setBusy(true);
+      try {
+        const result = await ask(q);
+        setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, result } : turn)));
+      } catch (e) {
+        const error = e instanceof Error ? e.message : STRINGS[lang].error;
+        setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, error } : turn)));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, lang],
+  );
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     void submit(question);
   }
 
+  const closeViewer = useCallback(() => setOpened(null), []);
+  const moveViewer = useCallback((index: number) => setOpened((o) => (o ? { ...o, index } : o)), []);
+
   return (
     <div className="app">
-      <header>
-        <h1>照片查詢 Agent</h1>
-        <p>用一句話找照片：時間、地點、畫面內容都可以。</p>
+      <header className="topbar">
+        <div className="brand">
+          <span className="logo">
+            <ApertureIcon />
+          </span>
+          <span>{t.title}</span>
+        </div>
+        <nav className="tabs" aria-label="sections">
+          <button type="button" className={tab === "search" ? "on" : ""} onClick={() => setTab("search")}>
+            <SearchIcon />
+            {t.tabSearch}
+          </button>
+          <button type="button" className={tab === "people" ? "on" : ""} onClick={() => setTab("people")}>
+            <PeopleIcon />
+            {t.tabPeople}
+          </button>
+        </nav>
+        <button
+          type="button"
+          className="lang"
+          onClick={() => setLang(lang === "zh" ? "en" : "zh")}
+          aria-label={lang === "zh" ? "Switch to English" : "切換成中文"}
+        >
+          {t.langSwitch}
+        </button>
       </header>
 
-      <main>
-        {turns.length === 0 && (
-          <section className="empty">
-            <p>試試看：</p>
-            <div className="examples">
-              {EXAMPLES.map((example) => (
-                <button key={example} type="button" onClick={() => void submit(example)} disabled={busy}>
-                  {example}
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {turns.map((turn) => (
-          <article key={turn.id} className="turn">
-            <p className="question">{turn.question}</p>
-            {!turn.result && !turn.error && <p className="pending">搜尋中…</p>}
-            {turn.error && <p className="error">{turn.error}</p>}
-            {turn.result && (
-              <div className="answer">
-                <div className="badges">
-                  <span className="badge">{ROUTE_LABEL[turn.result.route]}</span>
-                  {turn.result.relaxed && <span className="badge warn">已自動放寬條件</span>}
-                  <span className="badge muted">{turn.result.photos.length} 張</span>
-                </div>
-                <p>{turn.result.answer}</p>
-                <Gallery photos={turn.result.photos} onOpen={setOpened} />
+      {tab === "people" ? (
+        <PeopleView t={t} onSearch={(name) => void submit(t.personQuery(name))} />
+      ) : (
+        <main className="search">
+          {turns.length === 0 && (
+            <section className="hero">
+              <h1>{t.heroTitle}</h1>
+              <p className="lead">{t.heroLead}</p>
+              <div className="examples">
+                <span className="examples-label">{t.examples}</span>
+                {[...EXAMPLES[lang], ...EXAMPLES[lang === "zh" ? "en" : "zh"].slice(0, 2)].map((example) => (
+                  <button key={example} type="button" onClick={() => void submit(example)} disabled={busy}>
+                    {example}
+                  </button>
+                ))}
               </div>
-            )}
-          </article>
-        ))}
-        <div ref={endRef} />
-      </main>
+              <h2>{t.howTitle}</h2>
+              <div className="how">
+                {(Object.keys(t.how) as Route[]).map((route) => {
+                  const RouteIcon = ROUTE_ICON[route];
+                  return (
+                    <div key={route} className={`how-card route-${route}`}>
+                      <span className="how-icon">
+                        <RouteIcon />
+                      </span>
+                      <strong>{t.how[route][0]}</strong>
+                      <p>{t.how[route][1]}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
-      <form className="composer" onSubmit={onSubmit}>
-        <input
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          placeholder="例如：去年夏天在日本拍的海邊照"
-          maxLength={500}
-          aria-label="問題"
-        />
-        <button type="submit" disabled={busy || !question.trim()}>
-          {busy ? "搜尋中…" : "送出"}
-        </button>
-      </form>
+          {turns.map((turn) => {
+            const result = turn.result;
+            const RouteIcon = result ? ROUTE_ICON[result.route] : null;
+            return (
+              <article key={turn.id} className="turn">
+                <p className="question">{turn.question}</p>
+                {!result && !turn.error && <Thinking t={t} />}
+                {turn.error && <p className="card error">{turn.error}</p>}
+                {result && RouteIcon && (
+                  <div className="card answer">
+                    <div className="badges">
+                      <span className={`badge route-${result.route}`}>
+                        <RouteIcon />
+                        {t.route[result.route]}
+                      </span>
+                      {result.relaxed && <span className="badge warn">{t.relaxed}</span>}
+                      <span className="badge muted">{t.count(result.photos.length)}</span>
+                    </div>
+                    <p className="answer-text">{result.answer}</p>
+                    <Gallery photos={result.photos} t={t} onOpen={(index) => setOpened({ photos: result.photos, index })} />
+                    <PlanChips plan={result.plan} t={t} />
+                  </div>
+                )}
+              </article>
+            );
+          })}
+          <div ref={endRef} />
 
-      {opened && <Lightbox photo={opened} onClose={() => setOpened(null)} />}
+          <form className="composer" onSubmit={onSubmit}>
+            <span className="composer-icon">
+              <SearchIcon />
+            </span>
+            <input
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder={t.placeholder}
+              maxLength={500}
+              aria-label={t.tabSearch}
+            />
+            <button type="submit" disabled={busy || !question.trim()} aria-label={t.send}>
+              <SendIcon />
+            </button>
+          </form>
+        </main>
+      )}
+
+      {opened && (
+        <Lightbox photos={opened.photos} index={opened.index} onIndex={moveViewer} onClose={closeViewer} t={t} />
+      )}
     </div>
   );
 }

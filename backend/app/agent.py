@@ -4,12 +4,16 @@ classify -> query_sql | query_vector -> combine -> answer
                  ^                         |
                  +---- nothing found, relax once
 
-- metadata: time / place / camera only -> SQL.
+- metadata: time / place / camera / who is in it -> SQL.
 - semantic: what is in the picture -> vector search.
 - mixed: SQL conditions filter first, then vector similarity ranks what is left.
   (Filtering first means a strict place or date never loses photos to a top-k cut.)
 - Vector scores alone cannot tell "related" from "nearest of nothing related",
   so combine asks Claude which candidates really match.
+- Questions can be Chinese or English. The photo descriptions are Chinese, so
+  the plan's semantic_query is always Chinese; the answer follows the question.
+- People are names the user gave to faces (see app.faces). Relaxing never drops
+  a person, and a name nobody gave yet is not worth relaxing for.
 """
 
 from collections.abc import Callable
@@ -33,8 +37,11 @@ class SearchPlan(BaseModel):
     date_to: str | None = Field(None, description="YYYY-MM-DD, inclusive")
     country_code: str | None = Field(None, description="ISO 3166-1 alpha-2, e.g. JP")
     place: str | None = Field(None, description="City or prefecture in English, e.g. Kyoto")
+    people: list[str] = Field(
+        default_factory=list, description="Named people who must all be in the photo"
+    )
     semantic_query: str | None = Field(None, description="What is in the picture, Traditional Chinese")
-    note: str = Field(description="One short Traditional Chinese sentence: how this plan reads the question")
+    note: str = Field(description="One short sentence in the question's language: how this plan reads it")
 
     def filters(self) -> repository.Filters:
         return repository.Filters(
@@ -42,6 +49,7 @@ class SearchPlan(BaseModel):
             date_to=_parse_date(self.date_to),
             country_code=(self.country_code or "").upper()[:2] or None,
             place=self.place or None,
+            people=tuple(dict.fromkeys(n.strip() for n in self.people if n.strip())),
         )
 
 
@@ -50,13 +58,18 @@ class Judgement(BaseModel):
 
 
 class Llm(Protocol):
-    def plan(self, question: str, today: date, previous: SearchPlan | None) -> SearchPlan: ...
+    def plan(
+        self, question: str, today: date, previous: SearchPlan | None, people: list[str]
+    ) -> SearchPlan: ...
     def judge(self, query: str, candidates: list[dict]) -> list[int]: ...
-    def answer(self, question: str, plan: SearchPlan, relaxed: bool, photos: list[dict]) -> str: ...
+    def answer(
+        self, question: str, plan: SearchPlan, relaxed: bool, photos: list[dict], people: list[str]
+    ) -> str: ...
 
 
 class State(TypedDict, total=False):
     question: str
+    people: list[str]  # every name the user has given to a face
     plan: SearchPlan
     attempts: int
     candidates: list[dict]
@@ -80,7 +93,11 @@ def build_graph(
     def classify(state: State) -> State:
         attempts = state.get("attempts", -1) + 1
         previous = state.get("plan") if attempts else None
-        return {"plan": llm.plan(state["question"], today(), previous), "attempts": attempts}
+        people = state["people"] if "people" in state else repository.person_names(conn)
+        plan = llm.plan(state["question"], today(), previous, people)
+        if previous is not None:
+            plan.people = previous.people  # who is in the photo is never relaxed
+        return {"plan": plan, "attempts": attempts, "people": people}
 
     def query_sql(state: State) -> State:
         return {"candidates": repository.search_metadata(conn, state["plan"].filters())}
@@ -101,13 +118,17 @@ def build_graph(
     def answer(state: State) -> State:
         photos = repository.get_photos(conn, state["photo_ids"])
         relaxed = state["attempts"] > 0
-        return {"answer": llm.answer(state["question"], state["plan"], relaxed, photos)}
+        return {
+            "answer": llm.answer(state["question"], state["plan"], relaxed, photos, state["people"])
+        }
 
     def pick_search(state: State) -> str:
         return "query_sql" if state["plan"].route == "metadata" else "query_vector"
 
     def found_or_relax(state: State) -> str:
-        if not state["photo_ids"] and state["attempts"] < MAX_RELAX:
+        known = {name.lower() for name in state["people"]}
+        unknown = any(name.lower() not in known for name in state["plan"].people)
+        if not state["photo_ids"] and state["attempts"] < MAX_RELAX and not unknown:
             return "classify"
         return "answer"
 

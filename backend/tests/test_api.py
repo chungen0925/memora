@@ -52,3 +52,32 @@ def test_folder_inside_root_is_allowed(tmp_path, monkeypatch):
     assert services.resolve_photo_folder("trip") == (tmp_path / "trip").resolve()
     with pytest.raises(services.FolderNotAllowed):
         services.resolve_photo_folder("trip/../..")
+
+
+def test_people_lists_named_and_unnamed_faces():
+    response = client.get("/api/people")
+    assert response.status_code == 200
+    assert set(response.json()) == {"people", "unnamed"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"face_ids": [], "name": "Mom"}, {"face_ids": [1], "name": "   "}, {"face_ids": [1], "name": "x" * 51}],
+)
+def test_naming_rejects_bad_input(body):
+    assert client.post("/api/people/name", json=body).status_code == 422
+
+
+def test_unknown_face_crop_is_404():
+    assert client.get("/api/faces/999999/crop").status_code == 404
+
+
+def test_face_crop_is_a_jpeg():
+    from app.db import connect
+
+    with connect() as conn:
+        row = conn.execute("SELECT id FROM faces ORDER BY id LIMIT 1").fetchone()
+    if row is None:
+        pytest.skip("no faces scanned yet")
+    response = client.get(f"/api/faces/{row[0]}/crop")
+    assert response.status_code == 200 and response.content[:3] == b"\xff\xd8\xff"

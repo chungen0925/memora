@@ -8,8 +8,15 @@ import numpy as np
 import psycopg
 from psycopg.rows import dict_row
 
-PHOTO_COLUMNS = "id, file_path, taken_at, place_name, country_code, ai_description AS description"
-CANDIDATE_COLUMNS = "id, ai_description AS description, ai_tags AS tags"
+PEOPLE_IN_PHOTO = (
+    "ARRAY(SELECT DISTINCT p.name FROM faces f JOIN persons p ON p.id = f.person_id"
+    " WHERE f.photo_id = photos.id ORDER BY p.name) AS people"
+)
+PHOTO_COLUMNS = (
+    "id, file_path, taken_at, place_name, country_code, ai_description AS description, "
+    + PEOPLE_IN_PHOTO
+)
+CANDIDATE_COLUMNS = "id, ai_description AS description, ai_tags AS tags, " + PEOPLE_IN_PHOTO
 
 
 @dataclass(frozen=True)
@@ -18,6 +25,7 @@ class Filters:
     date_to: date | None = None  # inclusive
     country_code: str | None = None
     place: str | None = None
+    people: tuple[str, ...] = ()  # every one of them must be in the photo
 
     def where(self) -> tuple[list[str], list]:
         clauses, params = [], []
@@ -34,6 +42,12 @@ class Filters:
             clauses.append("place_name ILIKE %s ESCAPE '\\'")
             escaped = self.place.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             params.append(f"%{escaped}%")
+        for name in self.people:
+            clauses.append(
+                "EXISTS (SELECT 1 FROM faces f JOIN persons p ON p.id = f.person_id"
+                " WHERE f.photo_id = photos.id AND lower(p.name) = lower(%s))"
+            )
+            params.append(name)
         return clauses, params
 
 
@@ -77,3 +91,45 @@ def get_photos(conn: psycopg.Connection, photo_ids: list[int]) -> list[dict]:
     rows = _query(conn, f"SELECT {PHOTO_COLUMNS} FROM photos WHERE id = ANY(%s)", (photo_ids,))
     by_id = {row["id"]: row for row in rows}
     return [by_id[i] for i in photo_ids if i in by_id]
+
+
+def person_names(conn: psycopg.Connection) -> list[str]:
+    return [row[0] for row in conn.execute("SELECT name FROM persons ORDER BY name")]
+
+
+def list_people(conn: psycopg.Connection) -> list[dict]:
+    """Named people, each with the clearest face to show."""
+    return _query(
+        conn,
+        """
+        SELECT p.id, p.name, count(*) AS face_count, count(DISTINCT f.photo_id) AS photo_count,
+               (array_agg(f.id ORDER BY f.score DESC))[1] AS face_id,
+               array_agg(f.id ORDER BY f.score DESC) AS face_ids
+        FROM persons p JOIN faces f ON f.person_id = p.id
+        GROUP BY p.id ORDER BY photo_count DESC, p.name
+        """,
+        (),
+    )
+
+
+def list_unnamed_groups(conn: psycopg.Connection) -> list[dict]:
+    """Groups of look-alike faces that have no name yet, biggest first."""
+    return _query(
+        conn,
+        """
+        SELECT cluster AS id, array_agg(id ORDER BY score DESC) AS face_ids,
+               count(DISTINCT photo_id) AS photo_count
+        FROM faces WHERE person_id IS NULL AND cluster IS NOT NULL
+        GROUP BY cluster ORDER BY photo_count DESC, cluster
+        """,
+        (),
+    )
+
+
+def get_face(conn: psycopg.Connection, face_id: int) -> dict | None:
+    rows = _query(
+        conn,
+        "SELECT id, photo_id, box_x, box_y, box_w, box_h FROM faces WHERE id = %s",
+        (face_id,),
+    )
+    return rows[0] if rows else None
