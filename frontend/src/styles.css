@@ -402,6 +402,19 @@ main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 0 20px; flex
 }
 .stage { position: relative; display: grid; place-items: center; background: #09090b; min-height: 320px; }
 .stage img { display: block; max-width: 100%; max-height: calc(100vh - 48px); object-fit: contain; animation: fade 0.25s ease both; }
+.frame { position: relative; display: inline-block; line-height: 0; }
+.text-boxes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.text-boxes polygon { fill: rgba(99, 102, 241, 0.12); stroke: var(--accent); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.text-boxes polygon.on { fill: rgba(99, 102, 241, 0.38); stroke: #fff; }
+.photo-text { margin: 4px 0 12px; }
+.photo-text-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.photo-text-head span { display: inline-flex; align-items: center; gap: 6px; }
+.photo-text-head label { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; cursor: pointer; }
+.photo-text ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; max-height: 180px; overflow-y: auto; }
+.photo-text li { padding: 3px 9px; border-radius: 8px; font-size: 0.82rem; background: var(--accent-soft); cursor: default; }
+.photo-text li.low { background: rgba(234, 179, 8, 0.18); }
+.photo-text li em { margin-left: 6px; font-style: normal; font-size: 0.7rem; color: #a16207; }
+.photo-text small { display: block; margin-top: 6px; font-size: 0.72rem; color: var(--muted); }
 .nav {
   position: absolute;
   top: 50%;

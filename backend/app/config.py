@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     vision_model: str = "claude-haiku-5-5"
     agent_model: str = "claude-haiku-5-5"
     photo_root: Path = PROJECT_ROOT / "photos"  # /ingest only reads below here
+    # Azure AI Document Intelligence for reading text in photos. Optional: when
+    # unset, Claude reads the text instead (see app/ocr.py).
+    azure_docintel_endpoint: str | None = None
+    azure_docintel_key: SecretStr | None = None
 
 
 settings = Settings()

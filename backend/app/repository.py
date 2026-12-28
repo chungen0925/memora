@@ -13,10 +13,10 @@ PEOPLE_IN_PHOTO = (
     " WHERE f.photo_id = photos.id ORDER BY p.name) AS people"
 )
 PHOTO_COLUMNS = (
-    "id, file_path, taken_at, place_name, country_code, ai_description AS description, "
+    "id, file_path, taken_at, place_name, country_code, ai_description AS description, ocr_text, "
     + PEOPLE_IN_PHOTO
 )
-CANDIDATE_COLUMNS = "id, ai_description AS description, ai_tags AS tags, " + PEOPLE_IN_PHOTO
+CANDIDATE_COLUMNS = "id, ai_description AS description, ai_tags AS tags, ocr_text, " + PEOPLE_IN_PHOTO
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,7 @@ class Filters:
     country_code: str | None = None
     place: str | None = None
     people: tuple[str, ...] = ()  # every one of them must be in the photo
+    text: tuple[str, ...] = ()  # words that must appear in the photo (signs, menus...)
 
     def where(self) -> tuple[list[str], list]:
         clauses, params = [], []
@@ -48,6 +49,12 @@ class Filters:
                 " WHERE f.photo_id = photos.id AND lower(p.name) = lower(%s))"
             )
             params.append(name)
+        for words in self.text:
+            # Same normalisation as the generated ocr_norm column: lower case, no spaces.
+            needle = "".join(words.lower().split())
+            clauses.append("ocr_norm LIKE %s ESCAPE '\\'")
+            escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            params.append(f"%{escaped}%")
         return clauses, params
 
 
@@ -135,3 +142,14 @@ def get_face(conn: psycopg.Connection, face_id: int) -> dict | None:
         (face_id,),
     )
     return rows[0] if rows else None
+
+
+def text_lines(conn: psycopg.Connection, photo_id: int) -> tuple[str | None, list[dict]]:
+    """The engine that read the photo and its lines of text, in reading order."""
+    engine = conn.execute("SELECT ocr_engine FROM photos WHERE id = %s", (photo_id,)).fetchone()
+    lines = _query(
+        conn,
+        "SELECT content, polygon, confidence FROM photo_text_lines WHERE photo_id = %s ORDER BY line_no",
+        (photo_id,),
+    )
+    return (engine[0] if engine else None), lines

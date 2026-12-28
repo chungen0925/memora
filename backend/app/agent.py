@@ -42,6 +42,9 @@ class SearchPlan(BaseModel):
     people: list[str] = Field(
         default_factory=list, description="Named people who must all be in the photo"
     )
+    text: list[str] = Field(
+        default_factory=list, description="Words written in the photo (sign, menu, ticket), as printed"
+    )
     semantic_query: str | None = Field(None, description="What is in the picture, Traditional Chinese")
     note: str = Field(description="One short sentence in the question's language: how this plan reads it")
 
@@ -52,6 +55,7 @@ class SearchPlan(BaseModel):
             country_code=(self.country_code or "").upper()[:2] or None,
             place=self.place or None,
             people=tuple(dict.fromkeys(n.strip() for n in self.people if n.strip())),
+            text=tuple(dict.fromkeys(t.strip() for t in self.text if t.strip())),
         )
 
 

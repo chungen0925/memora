@@ -8,7 +8,7 @@ import psycopg
 
 from PIL import Image
 
-from app import cleanup, embedding, faces, repository, trash, vision
+from app import cleanup, embedding, faces, ocr, repository, trash, vision
 from app.agent import build_graph
 from app.claude import ClaudeLlm
 from app.config import settings
@@ -26,6 +26,8 @@ from app.schemas import (
     PeopleResponse,
     Person,
     PhotoOut,
+    PhotoTextResponse,
+    TextLineOut,
 )
 
 FACE_CROP_SIZE = 160
@@ -75,6 +77,7 @@ def ingest(conn: psycopg.Connection, client: anthropic.Anthropic, folder: str) -
     conn.autocommit = True  # each photo commits on its own
     report = ingest_folder(conn, path)
     labels = vision.label_pending(conn, client)
+    texts = ocr.scan_pending(conn, ocr.default_reader())  # before embedding: the text goes into the vector
     embedded = embedding.embed_pending(conn)
     scan = faces.scan_pending(conn)
     cleanup.measure_pending(conn)
@@ -86,6 +89,7 @@ def ingest(conn: psycopg.Connection, client: anthropic.Anthropic, folder: str) -
         label_failed=sum(1 for r in labels.results if not r.label),
         embedded=embedded,
         faces_found=scan.faces,
+        text_found=texts.with_text,
     )
 
 
@@ -210,3 +214,10 @@ def trash_move(conn: psycopg.Connection, photo_ids: list[int]) -> TrashResponse:
 
 def trash_restore(conn: psycopg.Connection, photo_ids: list[int]) -> TrashResponse:
     return _trash_response(conn, trash.restore(conn, photo_ids))
+
+
+def photo_text(conn: psycopg.Connection, photo_id: int) -> PhotoTextResponse | None:
+    if repository.get_photo(conn, photo_id) is None:
+        return None
+    engine, lines = repository.text_lines(conn, photo_id)
+    return PhotoTextResponse(engine=engine, lines=[TextLineOut(**line) for line in lines])

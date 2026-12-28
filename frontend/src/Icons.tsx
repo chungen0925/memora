@@ -54,6 +54,12 @@ export const PinIcon = () => (
   </Icon>
 );
 
+export const TextIcon = () => (
+  <Icon size={14}>
+    <path d="M4 6V4h16v2M9 20h6M12 4v16" />
+  </Icon>
+);
+
 export const PersonIcon = () => (
   <Icon size={14}>
     <circle cx="12" cy="8" r="4" />

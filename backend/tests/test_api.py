@@ -119,3 +119,7 @@ def test_trash_never_moves_unapproved_photos():
 def test_chat_history_is_limited():
     turns = [{"question": f"q{i}"} for i in range(7)]
     assert client.post("/api/chat", json={"question": "x", "history": turns}).status_code == 422
+
+
+def test_photo_text_endpoint():
+    assert client.get("/api/photos/999999999/text").status_code == 404

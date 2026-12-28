@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ask, ChatResponse, PastTurn, Photo, Plan, Route, thumbUrl } from "./api";
+import { ask, ChatResponse, getPhotoText, PastTurn, Photo, PhotoText, Plan, Route, thumbUrl } from "./api";
 import {
   ApertureIcon,
   CalendarIcon,
@@ -16,6 +16,7 @@ import {
   SearchIcon,
   SendIcon,
   SparkIcon,
+  TextIcon,
 } from "./Icons";
 import { EXAMPLES, Lang, STRINGS, Strings } from "./i18n";
 import CleanupView from "./CleanupView";
@@ -53,6 +54,7 @@ function PlanChips({ plan, t }: { plan: Plan; t: Strings }) {
   if (plan.country_code) chips.push([GlobeIcon, t.planCountry, plan.country_code]);
   if (plan.place) chips.push([PinIcon, t.planPlace, plan.place]);
   if (plan.people?.length) chips.push([PersonIcon, t.planPeople, plan.people.join(", ")]);
+  if (plan.text?.length) chips.push([TextIcon, t.planText, plan.text.join(", ")]);
   if (plan.semantic_query) chips.push([ImageIcon, t.planContent, plan.semantic_query]);
   return (
     <div className="plan">
@@ -142,6 +144,21 @@ function Lightbox({
   t: Strings;
 }) {
   const photo = photos[index];
+  const [text, setText] = useState<PhotoText | null>(null);
+  const [showBoxes, setShowBoxes] = useState(true);
+  const [hovered, setHovered] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    setText(null);
+    setHovered(null);
+    getPhotoText(photo.id)
+      .then((result) => live && setText(result))
+      .catch(() => live && setText(null));
+    return () => {
+      live = false;
+    };
+  }, [photo.id]);
+  const boxes = text?.lines.filter((line) => line.polygon) ?? [];
   const hasPrev = index > 0;
   const hasNext = index < photos.length - 1;
   useEffect(() => {
@@ -157,7 +174,22 @@ function Lightbox({
     <div className="lightbox" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="viewer" onClick={(e) => e.stopPropagation()}>
         <div className="stage">
-          <img key={photo.id} src={thumbUrl(photo.id)} alt={photo.description ?? ""} />
+          <div className="frame">
+            <img key={photo.id} src={thumbUrl(photo.id)} alt={photo.description ?? ""} />
+            {showBoxes && boxes.length > 0 && (
+              <svg className="text-boxes" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+                {text!.lines.map((line, i) =>
+                  line.polygon ? (
+                    <polygon
+                      key={i}
+                      className={hovered === i ? "on" : ""}
+                      points={line.polygon.map((v, j) => (j % 2 ? `${v} ` : `${v},`)).join("")}
+                    />
+                  ) : null,
+                )}
+              </svg>
+            )}
+          </div>
           {hasPrev && (
             <button type="button" className="nav prev" onClick={() => onIndex(index - 1)} aria-label={t.previous}>
               <ChevronIcon left />
@@ -194,6 +226,36 @@ function Lightbox({
             </p>
           )}
           {photo.description && <p className="description">{photo.description}</p>}
+          {text && text.lines.length > 0 && (
+            <section className="photo-text">
+              <div className="photo-text-head">
+                <span>
+                  <TextIcon /> {t.photoText}
+                </span>
+                {boxes.length > 0 && (
+                  <label>
+                    <input type="checkbox" checked={showBoxes} onChange={(e) => setShowBoxes(e.target.checked)} />
+                    {t.showBoxes}
+                  </label>
+                )}
+              </div>
+              <ul>
+                {text.lines.map((line, i) => (
+                  <li
+                    key={i}
+                    className={line.confidence !== null && line.confidence < 0.8 ? "low" : ""}
+                    onMouseEnter={() => setHovered(i)}
+                    onMouseLeave={() => setHovered(null)}
+                    title={line.confidence !== null ? `${Math.round(line.confidence * 100)}%` : undefined}
+                  >
+                    {line.content}
+                    {line.confidence !== null && line.confidence < 0.8 && <em>{t.lowConfidence}</em>}
+                  </li>
+                ))}
+              </ul>
+              {text.engine && <small>{t.readBy(text.engine)}</small>}
+            </section>
+          )}
           <code>{photo.file_path}</code>
         </aside>
         <button type="button" className="close" onClick={onClose} aria-label={t.close}>

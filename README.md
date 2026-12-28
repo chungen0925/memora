@@ -9,6 +9,8 @@ Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL�
 
 照片裡的臉會在本機偵測並分組，替一張臉取名字之後，長得像的臉會自動套上同一個名字。
 
+照片上的文字（招牌、菜單、票券、看板）也會被讀出來：可以問「寫著江爸豆花的招牌」「有 LOTTERIA 招牌的照片」。讀字用 Azure AI Document Intelligence（`prebuilt-read`），還沒設定 Azure 時改由 Claude 讀。
+
 **智慧清理建議**：找出重複的照片（縮小、重新存檔、調亮的副本）和幾秒內連拍的相似照片，每組建議保留哪一張，Claude 會看過照片並說明每一張的理由（例如「明顯模糊」「右側人物被切邊」）。Memora 不會自動刪除任何照片：每一張都要你按下同意，才會列入清理清單；要移到資源回收區還要再確認一次，30 天內都能還原。原始規格見 [photo-agent-project-spec.md](photo-agent-project-spec.md)。
 
 ![首頁](docs/screenshots/00-home.png)
@@ -25,6 +27,7 @@ Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL�
 | 清理頁 | 重複 + 連拍分組 → Claude 看圖挑選 | 每組一張建議保留、其餘建議清理，附理由；同意後才列入清單 |
 | 在日本拍的照片 → 只要大阪的 | 追問，沿用上一輪條件 | 只剩大阪的 3 張 |
 | 移到資源回收區 | 同意清理 → 確認對話框 | 檔案移到 `photos/.trash`，30 天內可還原 |
+| 寫著江爸豆花的招牌 | 照片上的文字 → SQL | 只回傳招牌上真的有這幾個字的照片；檢視照片時列出讀到的每一行字 |
 | 有媽媽的照片 | 人物 → SQL | 只回傳有被標成「媽媽」的臉的照片；還沒有人叫這個名字時，會提醒到「人物」頁命名 |
 
 <details open>
@@ -92,6 +95,7 @@ flowchart LR
 | 匯入 | Pillow、pillow-heif、reverse_geocoder | [ingest.py](backend/app/ingest.py)、[exif.py](backend/app/exif.py)、[vision.py](backend/app/vision.py) |
 | 人臉 | OpenCV YuNet（偵測）+ SFace（辨識），本機執行 | [faces.py](backend/app/faces.py)、[002_faces.sql](backend/db/init/002_faces.sql) |
 | 清理 | 感知雜湊（DCT pHash）、Laplacian 清晰度、Claude 看圖挑選 | [cleanup.py](backend/app/cleanup.py)、[003_cleanup.sql](backend/db/init/003_cleanup.sql) |
+| 照片文字 | Azure AI Document Intelligence `prebuilt-read`（未設定時用 Claude）、pg_trgm | [ocr.py](backend/app/ocr.py)、[005_photo_text.sql](backend/db/init/005_photo_text.sql) |
 | 資源回收區 | 確認後才移動、30 天內還原、到期才清掉 | [trash.py](backend/app/trash.py) |
 | 評估 | 固定題庫，算 precision / recall / 路線正確率 | [evaluate.py](backend/app/evaluate.py)、[questions.json](backend/eval/questions.json)、[results.md](backend/eval/results.md) |
 
@@ -123,6 +127,17 @@ flowchart LR
 - **重複照片優先保留原檔**：清晰度數字會被亮度和對比影響，所以提示詞要 Claude 優先保留解析度最高、檔案最大的原始檔。
 - **一定要使用者同意**：Claude 至少保留每組一張；使用者可以整組同意、逐張改成保留，或復原。同意的照片只會進入清理清單（可下載成文字檔）。
 
+**照片上的文字怎麼讀、怎麼搜？**
+
+- **為什麼要讀字**：旅行照裡很多資訊只寫在畫面上，例如店名、菜單、車票上的站名。Claude 寫的一句描述只會提到最明顯的字，招牌角落的店名、菜單上的品項都會漏掉。
+- **兩種引擎，同一種輸出**：`.env` 設了 `AZURE_DOCINTEL_ENDPOINT` 就用 Azure AI Document Intelligence 的 `prebuilt-read`，否則用 Claude。兩者都輸出「一行一行的文字」，搜尋不用管是誰讀的。
+  - Azure 讀原圖：先縮到長邊 2048px、重新存檔去掉 EXIF，GPS 不會送出去。每行文字有位置（存成 0～1 的比例，跟原圖大小無關）和信心分數（取這行裡最低的字）。
+  - Claude 讀 1024px 縮圖：只有文字，沒有位置和信心分數；字小的時候容易讀錯（範例裡「饒河街創始店」被讀成「曉河街剔始店」）。這正是要用專門 OCR 的理由。
+- **兩條搜尋路徑**：
+  - 問「寫著 XX」時，規劃器把 XX 照照片上印的原文填進 `text`（「星巴克」→ `STARBUCKS`），用 SQL 比對。比對前兩邊都轉小寫、去掉空白，所以「江爸 豆花」也找得到；用 pg_trgm 的 GIN 索引，照片多也不用整表掃描。
+  - 讀到的文字也接在描述後面一起轉成向量，所以沒說「寫著」的問題也能靠文字找到。
+- **讀錯的保險**：文字條件查不到時，放寬會把它改成畫面內容再查一次；檢視照片時，信心低於 0.8 的那行標成黃色。
+
 **刪除為什麼要分三步？** 同意 → 確認 → 30 天後才真的清掉。
 
 - **網頁只能「移到資源回收區」**：按鈕會先跳出確認框，列出張數、總大小和縮圖；取消鍵是預設焦點，按 Esc 也會取消。API 要求 `confirm: true`，少了就回 422。
@@ -133,7 +148,7 @@ flowchart LR
 
 **追問怎麼做？** 前端把最近 4 輪的問題和當時的搜尋條件一起送出，Claude 規劃時判斷新問題是不是追問：是的話以上一輪條件為基礎修改（「只要大阪的」只改地點），否則重新開始。「新對話」按鈕清掉歷史。條件是結構化的 JSON，不必把整段回答塞回提示詞。
 
-**怎麼知道搜尋準不準？** [eval/questions.json](backend/eval/questions.json) 是 10 個問題（含 1 個追問），各用中文、英文問一次。每題列出一定要找到的照片，以及「找到也可以」的照片（不算錯）。`python -m app.evaluate` 跑一次約 1 美分，結果寫到 [eval/results.md](backend/eval/results.md)。目前 20 次全部 precision、recall 都是 1.00，路線全對，中位延遲約 4 秒。不過題目是看過照片後才出的、照片庫只有 44 張，這是基準線，不代表換成大照片庫也一樣；改提示詞或換模型時重跑，分數掉了就知道。
+**怎麼知道搜尋準不準？** [eval/questions.json](backend/eval/questions.json) 是 15 個問題（含 1 個追問、5 個找照片上文字的問題），各用中文、英文問一次。每題列出一定要找到的照片，以及「找到也可以」的照片（不算錯）。`python -m app.evaluate` 跑一次約 1 美分，結果寫到 [eval/results.md](backend/eval/results.md)。目前 20 次全部 precision、recall 都是 1.00，路線全對，中位延遲約 4 秒。不過題目是看過照片後才出的、照片庫只有 44 張，這是基準線，不代表換成大照片庫也一樣；改提示詞或換模型時重跑，分數掉了就知道。
 
 **照片很多時怎麼辦？**
 
@@ -166,14 +181,18 @@ docker compose up -d --wait
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/002_faces.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/003_cleanup.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/004_trash_and_indexes.sql
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/005_photo_text.sql
 
 # 2. Claude API 登入
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+#    （選用）Azure AI Document Intelligence：在 Azure Portal 建一個 Document Intelligence 資源（F0 免費方案即可），
+#    把「金鑰和端點」頁的值填進 .env 的 AZURE_DOCINTEL_ENDPOINT、AZURE_DOCINTEL_KEY。不填就由 Claude 讀字。
 
 # 3. 匯入照片：放進 photos/ 底下的任一資料夾
 cd backend
 uv run python -m app.ingest ../photos     # EXIF、地名、縮圖
 uv run python -m app.vision               # Claude 標籤；照片多時加 --batch，半價
+uv run python -m app.ocr                  # 讀照片上的文字（Azure 或 Claude）；--engine claude 可以指定
 uv run python -m app.embedding            # 本機向量
 uv run python -m app.faces                # 本機人臉偵測與分組
 uv run python -m app.cleanup              # 本機量測與分組；加 --review 請 Claude 看圖挑選
@@ -205,6 +224,7 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 | [test_faces.py](backend/tests/test_faces.py) | 相似的臉分成一組、同一張照片不合併、門檻、命名後自動套用、名字不分大小寫、手動移除後不再自動命名、真實照片鏡像縮小後仍認得出同一張臉 |
 | [test_cleanup.py](backend/tests/test_cleanup.py) | 雜湊抓得到縮小/壓縮/調亮的副本、不同照片距離夠遠、模糊降低清晰度、重複不看時間、連拍要時間接近、挑最大副本與最清晰的連拍、Claude 理由不出現照片編號、至少保留一張、同意→清單→復原、照片不會被刪 |
 | [test_trash.py](backend/tests/test_trash.py) | 只移動已同意的照片、不碰 photos/ 以外的檔案、搬移失敗會復原、還原後改成保留、過期才清、搜尋看不到回收區的照片 |
+| [test_ocr.py](backend/tests/test_ocr.py) | Azure 結果轉成比例位置與最低信心、送 `prebuilt-read`、送出的圖沒有 EXIF 且縮小、Claude 讀字、讀字失敗不中斷、文字比對不分大小寫空白、萬用字元當一般文字、文字進向量（假 client） |
 | [test_evaluate.py](backend/tests/test_evaluate.py) | 評估的計分方式 |
 | [test_api.py](backend/tests/test_api.py) | 縮圖、輸入驗證、`/ingest` 只能讀 photos/ 底下、人物 API 與臉部裁切、清理 API、回收區沒有確認就 422、歷史最多 6 輪 |
 | [test_demo.py](backend/tests/test_demo.py) | spec 的四個 demo 問題，中英文各一次，並檢查回答語言 |
@@ -221,10 +241,14 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 - 範例照片庫本身沒有重複照片，`photos/cleanup-demo/` 是用範例照片做出的副本與模擬連拍（說明在該資料夾的 README.txt），換成自己的照片後可以刪掉。
 - 分組是兩兩比對，幾千張以內沒問題；照片到數萬張時要改用雜湊分桶。
 - 評估題庫只有 10 題、44 張照片，題目是看過照片才出的；換成自己的照片庫要重寫題庫。
+- 目前範例照片的文字是 Claude 讀的；設定 Azure 後執行 `python -m app.ocr --rescan` 重新讀。
+- 文字比對是子字串比對，簡繁體、全形半形不會互相轉換（「臺北」找不到「台北」）。
 - 追問只記得條件，不記得上一輪回傳了哪些照片，所以「第二張再大一點」這種指著結果的追問做不到。
 
 ## 未來規劃
 
+- 用票券、車票上讀到的日期和站名，補上沒有 GPS 的照片的時間地點。
+- 同一批照片比較 Azure Document Intelligence 和 Claude 讀字的準確率、速度、成本。
 - 匯入、標籤改成背景工作並顯示進度，搭配 `--batch` 處理上萬張照片。
 - 清理的分組改用雜湊分桶（例如 BK-tree），不用兩兩比對。
 - 清理類型再擴充：螢幕截圖、文件照片、過暗或過曝的照片。

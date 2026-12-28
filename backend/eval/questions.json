@@ -1,28 +1,220 @@
 {
-  "_about": "Search quality eval. expected: photos that must come back (file names in photos/commons-samples). acceptable: fine either way (not counted against precision). routes: plans that count as correct. history: earlier questions asked first in the same conversation (follow-up test). Ground truth was decided by looking at each photo, its GPS and its date.",
-  "cases": [
-    {"id": "tw-night-market", "zh": "台灣的夜市", "en": "Night markets in Taiwan",
-     "routes": ["mixed"], "expected": ["38_taiwan", "39_taiwan", "42_taiwan", "44_taiwan", "45_taiwan"]},
-    {"id": "beach-sunset", "zh": "海邊的夕陽", "en": "Sunsets at the beach",
-     "routes": ["semantic"], "expected": ["28_sunset", "30_sunset", "31_sunset", "32_sunset", "33_sunset", "34_sunset", "36_sunset"],
-     "acceptable": ["29_sunset"]},
-    {"id": "taipei-2019", "zh": "2019 年在台北拍的照片", "en": "Photos I took in Taipei in 2019",
-     "routes": ["metadata"], "expected": ["38_taiwan", "39_taiwan", "41_taiwan", "42_taiwan"]},
-    {"id": "tokyo-crossing", "zh": "東京的十字路口", "en": "Street crossings in Tokyo",
-     "routes": ["mixed"], "expected": ["15_japan", "16_japan"], "acceptable": ["14_japan"]},
-    {"id": "japan-eating", "zh": "在日本吃東西的照片", "en": "Photos of eating in Japan",
-     "routes": ["mixed"], "expected": ["01_japan_food", "04_japan_food"],
-     "acceptable": ["09_japan_food", "10_japan_food", "25_japan", "05_japan_food", "06_japan_food", "07_japan_food"]},
-    {"id": "dog", "zh": "有狗的照片", "en": "Photos with a dog",
-     "routes": ["semantic"], "expected": ["33_sunset"]},
-    {"id": "mountains", "zh": "山景", "en": "Mountain views",
-     "routes": ["semantic"], "expected": ["20_japan", "27_sunset"], "acceptable": ["37_sunset"]},
-    {"id": "sri-lanka", "zh": "在斯里蘭卡拍的照片", "en": "Photos from Sri Lanka",
-     "routes": ["metadata"], "expected": ["30_sunset", "34_sunset"]},
-    {"id": "shaved-ice", "zh": "刨冰", "en": "Shaved ice",
-     "routes": ["semantic", "mixed"], "expected": ["09_japan_food", "40_taiwan"]},
-    {"id": "follow-up-osaka", "history": {"zh": "在日本拍的照片", "en": "Photos I took in Japan"},
-     "zh": "只要大阪的", "en": "Only the ones in Osaka",
-     "routes": ["metadata", "mixed"], "expected": ["22_japan", "24_japan", "25_japan"]}
-  ]
+ "_about": "Search quality eval. expected: photos that must come back (file names in photos/commons-samples). acceptable: fine either way (not counted against precision). routes: plans that count as correct. history: earlier questions asked first in the same conversation (follow-up test). Ground truth was decided by looking at each photo, its GPS and its date.",
+ "cases": [
+  {
+   "id": "tw-night-market",
+   "zh": "台灣的夜市",
+   "en": "Night markets in Taiwan",
+   "routes": [
+    "mixed"
+   ],
+   "expected": [
+    "38_taiwan",
+    "39_taiwan",
+    "42_taiwan",
+    "44_taiwan",
+    "45_taiwan"
+   ]
+  },
+  {
+   "id": "beach-sunset",
+   "zh": "海邊的夕陽",
+   "en": "Sunsets at the beach",
+   "routes": [
+    "semantic"
+   ],
+   "expected": [
+    "28_sunset",
+    "30_sunset",
+    "31_sunset",
+    "32_sunset",
+    "33_sunset",
+    "34_sunset",
+    "36_sunset"
+   ],
+   "acceptable": [
+    "29_sunset"
+   ]
+  },
+  {
+   "id": "taipei-2019",
+   "zh": "2019 年在台北拍的照片",
+   "en": "Photos I took in Taipei in 2019",
+   "routes": [
+    "metadata"
+   ],
+   "expected": [
+    "38_taiwan",
+    "39_taiwan",
+    "41_taiwan",
+    "42_taiwan"
+   ]
+  },
+  {
+   "id": "tokyo-crossing",
+   "zh": "東京的十字路口",
+   "en": "Street crossings in Tokyo",
+   "routes": [
+    "mixed"
+   ],
+   "expected": [
+    "15_japan",
+    "16_japan"
+   ],
+   "acceptable": [
+    "14_japan"
+   ]
+  },
+  {
+   "id": "japan-eating",
+   "zh": "在日本吃東西的照片",
+   "en": "Photos of eating in Japan",
+   "routes": [
+    "mixed"
+   ],
+   "expected": [
+    "01_japan_food",
+    "04_japan_food"
+   ],
+   "acceptable": [
+    "09_japan_food",
+    "10_japan_food",
+    "25_japan",
+    "05_japan_food",
+    "06_japan_food",
+    "07_japan_food"
+   ]
+  },
+  {
+   "id": "dog",
+   "zh": "有狗的照片",
+   "en": "Photos with a dog",
+   "routes": [
+    "semantic"
+   ],
+   "expected": [
+    "33_sunset"
+   ]
+  },
+  {
+   "id": "mountains",
+   "zh": "山景",
+   "en": "Mountain views",
+   "routes": [
+    "semantic"
+   ],
+   "expected": [
+    "20_japan",
+    "27_sunset"
+   ],
+   "acceptable": [
+    "37_sunset"
+   ]
+  },
+  {
+   "id": "sri-lanka",
+   "zh": "在斯里蘭卡拍的照片",
+   "en": "Photos from Sri Lanka",
+   "routes": [
+    "metadata"
+   ],
+   "expected": [
+    "30_sunset",
+    "34_sunset"
+   ]
+  },
+  {
+   "id": "shaved-ice",
+   "zh": "刨冰",
+   "en": "Shaved ice",
+   "routes": [
+    "semantic",
+    "mixed"
+   ],
+   "expected": [
+    "09_japan_food",
+    "40_taiwan"
+   ]
+  },
+  {
+   "id": "follow-up-osaka",
+   "history": {
+    "zh": "在日本拍的照片",
+    "en": "Photos I took in Japan"
+   },
+   "zh": "只要大阪的",
+   "en": "Only the ones in Osaka",
+   "routes": [
+    "metadata",
+    "mixed"
+   ],
+   "expected": [
+    "22_japan",
+    "24_japan",
+    "25_japan"
+   ]
+  },
+  {
+   "id": "text-tofu-sign",
+   "zh": "寫著江爸豆花的招牌",
+   "en": "The sign that says 江爸豆花",
+   "routes": [
+    "metadata",
+    "mixed"
+   ],
+   "expected": [
+    "38_taiwan"
+   ]
+  },
+  {
+   "id": "text-lotteria",
+   "zh": "有 LOTTERIA 招牌的照片",
+   "en": "Photos with a LOTTERIA sign",
+   "routes": [
+    "metadata",
+    "mixed"
+   ],
+   "expected": [
+    "24_japan"
+   ]
+  },
+  {
+   "id": "text-starbucks",
+   "zh": "看得到星巴克招牌的照片",
+   "en": "Photos where you can see a Starbucks sign",
+   "routes": [
+    "metadata",
+    "mixed"
+   ],
+   "expected": [
+    "14_japan",
+    "16_japan"
+   ]
+  },
+  {
+   "id": "text-takoyaki-shop",
+   "zh": "道頓堀那家たこ昌",
+   "en": "The Takomasa shop in Dotonbori",
+   "routes": [
+    "metadata",
+    "mixed"
+   ],
+   "expected": [
+    "25_japan"
+   ]
+  },
+  {
+   "id": "text-vegan",
+   "zh": "寫著 vegan 的攤位",
+   "en": "A stall with a vegan sign",
+   "routes": [
+    "metadata",
+    "mixed",
+    "semantic"
+   ],
+   "expected": [
+    "46_friends_food"
+   ]
+  }
+ ]
 }

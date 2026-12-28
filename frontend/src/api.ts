@@ -8,7 +8,25 @@ export interface Photo {
   country_code: string | null;
   description: string | null;
   people: string[];
+  ocr_text?: string | null;
 }
+
+export interface TextLine {
+  content: string;
+  polygon: number[] | null; // fractions of the image: x1,y1,x2,y2,...
+  confidence: number | null;
+}
+
+export interface PhotoText {
+  engine: string | null;
+  lines: TextLine[];
+}
+
+export const getPhotoText = (id: number) =>
+  fetch(`/api/photos/${id}/text`).then((r) => {
+    if (!r.ok) throw new Error(String(r.status));
+    return r.json() as Promise<PhotoText>;
+  });
 
 export interface Plan {
   route: Route;
@@ -17,6 +35,7 @@ export interface Plan {
   country_code: string | null;
   place: string | null;
   people: string[];
+  text?: string[];
   semantic_query: string | null;
   note: string;
 }

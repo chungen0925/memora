@@ -14,7 +14,7 @@ PLAN_PROMPT = """\
 「問題的語言」看句子本身，人名、地名不算（「有 Alice 的照片」是中文問題，"photos of 媽媽" 是英文問題）。
 
 route：
-- metadata：只問時間、地點、相機、照片裡的特定人物（例如「2025 年夏天拍的照片」「在京都拍的」「有媽媽的照片」"photos taken in Kyoto"）。
+- metadata：只問時間、地點、相機、照片裡的特定人物、照片上寫的字（例如「2025 年夏天拍的照片」「在京都拍的」「有媽媽的照片」「寫著 BRLO 的照片」"photos taken in Kyoto"）。
 - semantic：只問畫面內容（例如「有夕陽的海邊照」「跟朋友吃飯」"beach at sunset"）。
 - mixed：同時有時間、地點或人物，又有畫面內容（例如「在日本拍的食物照片」「媽媽在海邊的照片」"food photos from Japan"）。
 
@@ -26,6 +26,9 @@ route：
 - people：問題指名要找的人。使用者替臉取過的名字有：{people}。
   把問題裡的稱呼對應到清單上的名字（例如清單有「媽媽」，問 "my mom" 或「我媽」就填「媽媽」）；清單上沒有的人照問題原樣填。
   「有人」「合照」「朋友」這類沒有指名的說法不算，不要填。
+- text：問題指定照片上「寫著」「印著」「招牌是」的字（店名、品牌、票券上的字），照照片上可能印的原文填，
+  例如「寫著江爸豆花的招牌」填「江爸豆花」、"the LOTTERIA sign" 填 "LOTTERIA"、「星巴克的招牌」填 "STARBUCKS"。
+  沒有指定文字就留空；只說「有招牌」「有字」不算。填了 text 之後，semantic_query 只留畫面內容（例如「招牌」），沒有就留空，route 用 metadata 或 mixed。
 - 問題沒提到的條件一律留空，不要自己加。
 - note：一句話說明你怎麼理解這個問題，用跟問題相同的語言（英文問題就寫英文）。"""
 
@@ -41,13 +44,15 @@ RELAX_PROMPT = """
 
 上一次的條件查不到任何照片：
 {previous}
-請放寬「一個」條件後重新規劃：優先把日期範圍放大或拿掉，其次把城市放寬成國家，最後才放寬畫面內容。人物一律保留。
+請放寬「一個」條件後重新規劃：優先把日期範圍放大或拿掉，其次把城市放寬成國家；
+照片上的文字（text）可能因為讀字時漏掉而查不到，可以把它清空、改寫進 semantic_query；最後才放寬畫面內容。人物一律保留。
 note 要寫清楚放寬了哪個條件，例如「找不到 2025 年在京都的照片，改成不限年份」，用跟問題相同的語言。"""
 
 JUDGE_PROMPT = """\
 使用者想找：「{query}」
 下面是向量搜尋找到的候選照片。向量搜尋一定會回傳最接近的結果，即使根本不相關。
 請只挑出畫面內容真的符合的照片 id；都不符合就回傳空清單。
+「照片上的字」只是輔助：可以用它確認問題指定的店名或文字，但畫面描述和標籤符合就算符合，不要因為字跟問題無關（例如廣告看板、路標）就排除。
 
 {candidates}"""
 
@@ -74,8 +79,13 @@ def _where(photo: dict) -> str:
 
 def _plan_fields(plan: dict | None) -> dict:
     """The search conditions of an earlier plan, without the free-text note."""
-    keys = ("route", "date_from", "date_to", "country_code", "place", "people", "semantic_query")
+    keys = ("route", "date_from", "date_to", "country_code", "place", "people", "text", "semantic_query")
     return {k: plan[k] for k in keys if plan and plan.get(k) not in (None, [], "")}
+
+
+def _text(photo: dict) -> str:
+    text = " / ".join((photo.get("ocr_text") or "").split("\n"))[:120]
+    return f"（照片上的字：{text}）" if text else ""
 
 
 def _who(photo: dict) -> str:
@@ -124,7 +134,7 @@ class ClaudeLlm:
 
     def judge(self, query: str, candidates: list[dict]) -> list[int]:
         listing = "\n".join(
-            f"- id {c['id']}：{c['description']}（標籤：{c['tags']}）" for c in candidates
+            f"- id {c['id']}：{c['description']}（標籤：{c['tags']}）{_text(c)}" for c in candidates
         )
         judgement = self._parse(JUDGE_PROMPT.format(query=query, candidates=listing), Judgement)
         return judgement.matching_ids
@@ -133,7 +143,7 @@ class ClaudeLlm:
         self, question: str, plan: SearchPlan, relaxed: bool, photos: list[dict], people: list[str]
     ) -> str:
         listing = "\n".join(
-            f"- {_when(p)} {_where(p)}{_who(p)}：{p['description'] or '沒有描述'}" for p in photos[:20]
+            f"- {_when(p)} {_where(p)}{_who(p)}：{p['description'] or '沒有描述'}{_text(p)}" for p in photos[:20]
         ) or "（沒有）"
         known = {name.lower() for name in people}
         missing = [name for name in plan.people if name.lower() not in known]

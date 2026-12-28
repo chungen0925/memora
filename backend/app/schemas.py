@@ -27,6 +27,7 @@ class PhotoOut(BaseModel):
     country_code: str | None = None
     description: str | None = None
     people: list[str] = []  # names given to faces in this photo
+    ocr_text: str | None = None  # text read from the photo (signs, menus, tickets)
 
 
 class ChatResponse(BaseModel):
@@ -41,6 +42,17 @@ class IngestRequest(BaseModel):
     folder: str = Field(description="Folder inside the project's photos/ folder")
 
 
+class TextLineOut(BaseModel):
+    content: str
+    polygon: list[float] | None = None  # fractions of the image: x1,y1,x2,y2,...
+    confidence: float | None = None
+
+
+class PhotoTextResponse(BaseModel):
+    engine: str | None  # None: not read yet
+    lines: list[TextLineOut]
+
+
 class IngestResponse(BaseModel):
     added: int
     skipped: int
@@ -49,6 +61,7 @@ class IngestResponse(BaseModel):
     label_failed: int
     embedded: int
     faces_found: int
+    text_found: int = 0  # photos with readable text
 
 
 class Person(BaseModel):

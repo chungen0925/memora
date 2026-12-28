@@ -2,13 +2,13 @@
 
 | | precision | recall | F1 | route OK | median latency |
 |---|---|---|---|---|---|
-| 中文 | 1.00 | 1.00 | 1.00 | 10/10 | 3.9s |
-| English | 1.00 | 1.00 | 1.00 | 10/10 | 3.8s |
-| **All** | 1.00 | 1.00 | 1.00 | 20/20 | 3.8s |
+| 中文 | 1.00 | 0.99 | 0.99 | 15/15 | 3.8s |
+| English | 1.00 | 1.00 | 1.00 | 15/15 | 4.4s |
+| **All** | 1.00 | 0.99 | 1.00 | 30/30 | 4.2s |
 
 | case | lang | question | route | P | R | missed | wrong |
 |---|---|---|---|---|---|---|---|
-| tw-night-market | zh | 台灣的夜市 | mixed | 1.00 | 1.00 | — | — |
+| tw-night-market | zh | 台灣的夜市 | mixed | 1.00 | 0.80 | 42_taiwan | — |
 | tw-night-market | en | Night markets in Taiwan | mixed | 1.00 | 1.00 | — | — |
 | beach-sunset | zh | 海邊的夕陽 | semantic | 1.00 | 1.00 | — | — |
 | beach-sunset | en | Sunsets at the beach | semantic | 1.00 | 1.00 | — | — |
@@ -28,3 +28,13 @@
 | shaved-ice | en | Shaved ice | semantic | 1.00 | 1.00 | — | — |
 | follow-up-osaka | zh | 只要大阪的 | metadata | 1.00 | 1.00 | — | — |
 | follow-up-osaka | en | Only the ones in Osaka | metadata | 1.00 | 1.00 | — | — |
+| text-tofu-sign | zh | 寫著江爸豆花的招牌 | mixed | 1.00 | 1.00 | — | — |
+| text-tofu-sign | en | The sign that says 江爸豆花 | metadata | 1.00 | 1.00 | — | — |
+| text-lotteria | zh | 有 LOTTERIA 招牌的照片 | metadata | 1.00 | 1.00 | — | — |
+| text-lotteria | en | Photos with a LOTTERIA sign | metadata | 1.00 | 1.00 | — | — |
+| text-starbucks | zh | 看得到星巴克招牌的照片 | metadata | 1.00 | 1.00 | — | — |
+| text-starbucks | en | Photos where you can see a Starbucks sign | metadata | 1.00 | 1.00 | — | — |
+| text-takoyaki-shop | zh | 道頓堀那家たこ昌 | metadata | 1.00 | 1.00 | — | — |
+| text-takoyaki-shop | en | The Takomasa shop in Dotonbori | metadata | 1.00 | 1.00 | — | — |
+| text-vegan | zh | 寫著 vegan 的攤位 | metadata | 1.00 | 1.00 | — | — |
+| text-vegan | en | A stall with a vegan sign | semantic | 1.00 | 1.00 | — | — |

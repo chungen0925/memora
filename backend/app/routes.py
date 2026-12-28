@@ -22,6 +22,7 @@ from app.schemas import (
     NameFacesRequest,
     PeopleResponse,
     PhotoIdsRequest,
+    PhotoTextResponse,
     TrashRequest,
     TrashResponse,
 )
@@ -62,6 +63,15 @@ def thumbnail(photo_id: int, conn: psycopg.Connection = Depends(get_conn)) -> Fi
     if repository.get_photo(conn, photo_id) is None or not thumb.is_file():
         raise HTTPException(404, "photo not found")
     return FileResponse(thumb, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@router.get("/photos/{photo_id}/text", response_model=PhotoTextResponse)
+def photo_text(photo_id: int, conn: psycopg.Connection = Depends(get_conn)) -> PhotoTextResponse:
+    """The text read from the photo, with positions when the engine gives them."""
+    result = services.photo_text(conn, photo_id)
+    if result is None:
+        raise HTTPException(404, "photo not found")
+    return result
 
 
 @router.post("/ingest", response_model=IngestResponse)

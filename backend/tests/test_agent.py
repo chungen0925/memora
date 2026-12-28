@@ -192,3 +192,10 @@ def test_history_prompt_lists_earlier_conditions_without_notes():
     plan = {"route": "mixed", "country_code": "JP", "place": None, "people": [], "note": "free text", "semantic_query": "食物"}
     assert _plan_fields(plan) == {"route": "mixed", "country_code": "JP", "semantic_query": "食物"}
     assert _plan_fields(None) == {}
+
+
+def test_text_condition_finds_the_photo_with_those_words(conn):
+    conn.execute("UPDATE photos SET ocr_text = 'LOTTERIA' WHERE file_path = 'tokyo-food'")
+    llm = FakeLlm(SearchPlan(route="metadata", text=["Lotteria"], note=""))
+    state = run(conn, llm)
+    assert paths(conn, state["photo_ids"]) == ["tokyo-food"]
