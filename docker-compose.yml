@@ -1,4 +1,4 @@
-name: photo-agent
+name: memora
 
 services:
   db:
