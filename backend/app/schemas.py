@@ -34,6 +34,8 @@ class PhotoOut(BaseModel):
 class ChatResponse(BaseModel):
     answer: str
     photos: list[PhotoOut]
+    vlog: "VlogOut | None" = None  # route "vlog": the job started for the trip
+    trip: "TripOut | None" = None
     route: str  # metadata | semantic | mixed
     relaxed: bool  # True when the first plan found nothing and was widened once
     plan: dict  # the search conditions Claude chose, for the UI and debugging
@@ -226,3 +228,6 @@ class TrashResponse(BaseModel):
     retention_days: int
     moved: list[int] = []
     skipped: list[str] = []  # "#12: reason"
+
+
+ChatResponse.model_rebuild()

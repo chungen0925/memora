@@ -199,3 +199,59 @@ def test_text_condition_finds_the_photo_with_those_words(conn):
     llm = FakeLlm(SearchPlan(route="metadata", text=["Lotteria"], note=""))
     state = run(conn, llm)
     assert paths(conn, state["photo_ids"]) == ["tokyo-food"]
+
+
+# --- vlog route ----------------------------------------------------------------
+
+
+@pytest.fixture
+def trip_conn(conn):
+    conn.execute("CREATE TEMP TABLE trips (LIKE public.trips INCLUDING ALL)")
+    for name, region, cc, start in (("2026-12 濟州島", "Jeju-do", "KR", datetime(2026, 12, 29)),
+                                    ("2025-12 濟州島", "Jeju-do", "KR", datetime(2025, 12, 20)),
+                                    ("2025-07 東京", "Tokyo", "JP", datetime(2025, 7, 13))):
+        trip = conn.execute(
+            "INSERT INTO trips (name, started_at, ended_at, region, country_code) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (name, start, start, region, cc),
+        ).fetchone()[0]
+        if region == "Tokyo":
+            conn.execute("UPDATE photos SET trip_id = %s WHERE place_name = 'Tokyo'", (trip,))
+    return conn
+
+
+def run_vlog(conn, plan, question):
+    started = []
+
+    def make_vlog(trip_id, orientation):
+        started.append((trip_id, orientation))
+        return {"id": 1, "status": "queued", "orientation": orientation}
+
+    graph = build_graph(conn, FakeLlm(plan), fake_embed, today=lambda: date(2026, 12, 24), make_vlog=make_vlog)
+    return graph.invoke({"question": question, "history": []}), started
+
+
+def test_vlog_route_finds_the_trip_and_starts_the_video(trip_conn):
+    plan = SearchPlan(route="vlog", trip="東京", place="Tokyo", orientation="horizontal", note="")
+    state, started = run_vlog(trip_conn, plan, "幫我剪東京的 Vlog，橫式")
+    assert state["trip"]["name"] == "2025-07 東京" and started == [(state["trip"]["id"], "horizontal")]
+    assert sorted(paths(trip_conn, state["photo_ids"])) == ["tokyo-food", "tokyo-street"]
+    assert state["answer"].startswith("開始剪「2025-07 東京」的橫式 Vlog")
+
+
+def test_vlog_route_uses_the_most_recent_matching_trip(trip_conn):
+    state, started = run_vlog(trip_conn, SearchPlan(route="vlog", trip="濟州島", note=""), "make a vlog of Jeju")
+    assert state["trip"]["name"] == "2026-12 濟州島" and started[0][1] == "vertical"
+    assert "2 trips match" in state["answer"]
+
+
+def test_vlog_route_without_a_matching_trip_says_so(trip_conn):
+    state, started = run_vlog(trip_conn, SearchPlan(route="vlog", trip="冰島", place="Iceland", note=""), "剪冰島的 Vlog")
+    assert started == [] and state["trip"] is None and "找不到符合「冰島」的出遊" in state["answer"]
+
+
+def test_trip_found_from_the_sentence_when_the_plan_misses_it(trip_conn):
+    from app import trips
+
+    assert [t["name"] for t in trips.match_text(trip_conn, "幫我剪 2025年12月 濟州島的影片")] == ["2025-12 濟州島"]
+    assert [t["name"] for t in trips.match_text(trip_conn, "best photos of tokyo")] == ["2025-07 東京"]
+    assert trips.match_text(trip_conn, "照片裡有人在剪頭髮") == []

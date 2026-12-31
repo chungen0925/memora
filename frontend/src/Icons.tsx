@@ -34,6 +34,13 @@ export const PeopleIcon = () => (
   </Icon>
 );
 
+export const FilmIcon = () => (
+  <Icon>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <path d="m10 9 5 3-5 3V9Z" />
+  </Icon>
+);
+
 export const MapIcon = () => (
   <Icon>
     <path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5L9 4Z" />

@@ -784,3 +784,4 @@ button.danger-solid {
 .vlog-player video { border-radius: 10px; background: #000; max-width: 100%; }
 .vlog-player.vertical video { height: 480px; }
 .vlog-player.horizontal video { width: 640px; }
+.route-vlog .how-icon, .badge.route-vlog { background: var(--accent-soft); color: var(--accent); }

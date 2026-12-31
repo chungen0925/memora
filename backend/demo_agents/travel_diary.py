@@ -1,14 +1,17 @@
 """A small travel-diary agent that gets its photos from Memora over A2A.
 
 It is a separate agent: it knows nothing about Memora's database, only its URL.
-It reads Memora's agent card, asks for photos of a trip, can send a follow-up in
-the same A2A context, and asks Claude to write a short diary from what Memora
-returned. With --cleanup it shows the other direction of the protocol: Memora
-stops in input-required, and this agent relays the user's own answer.
+It reads Memora's agent card, asks for the highlights of a trip and a vlog of
+it (skill trip_highlights), and asks Claude to write a short diary from the
+photos Memora picked, ending with the vlog's link. When Memora finds no such
+trip, it falls back to a photo search, with an optional follow-up in the same
+A2A context. With --cleanup it shows the other direction of the protocol:
+Memora stops in input-required, and this agent relays the user's own answer.
 
 Run (with the backend on port 8010):
-    uv run python -m demo_agents.travel_diary 大阪
-    uv run python -m demo_agents.travel_diary 大阪 --then 只要晚上的
+    uv run python -m demo_agents.travel_diary 濟州島
+    uv run python -m demo_agents.travel_diary 濟州島 --no-vlog       # photos only, faster
+    uv run python -m demo_agents.travel_diary 大阪 --then 只要晚上的   # used when there is no such trip
     uv run python -m demo_agents.travel_diary --cleanup
 """
 
@@ -57,6 +60,15 @@ class MemoraClient:
         raise RuntimeError("Memora sent no reply")
 
 
+def highlights_of(task: Task) -> tuple[str, dict | None]:
+    """The answer text and {"trip", "photos", "vlog"} from a trip_highlights task."""
+    for artifact in task.artifacts:
+        if artifact.name == "trip-highlights":
+            data = get_data_parts(artifact.parts)
+            return get_message_text(artifact), (data[0] if data else None)
+    return get_message_text(task.status.message), None
+
+
 def photos_of(task: Task) -> tuple[str, list[dict]]:
     """The answer text and the photo list from a search task."""
     for artifact in task.artifacts:
@@ -91,19 +103,27 @@ async def trip_diary(
     then: str | None,
     writer: Callable[[str, list[dict]], str],
     say: Callable[[str], None] = print,
+    with_vlog: bool = True,
 ) -> str:
-    task = await memora.send(f"找我在{trip}拍的照片")
-    answer, photos = photos_of(task)
-    say(f"Memora：{answer}（{len(photos)} 張）")
-    if then:
-        task = await memora.send(then)  # same context: Memora narrows the last search
+    task = await memora.send(f"{trip}的精選照片" + ("和 Vlog" if with_vlog else ""))
+    answer, highlights = highlights_of(task)
+    vlog = None
+    if highlights:
+        photos, vlog = highlights["photos"], highlights.get("vlog")
+        say(f"Memora：{answer}")
+    else:  # Memora knows no such trip: search the photos instead
         answer, photos = photos_of(task)
         say(f"Memora：{answer}（{len(photos)} 張）")
+        if then:
+            task = await memora.send(then)  # same context: Memora narrows the last search
+            answer, photos = photos_of(task)
+            say(f"Memora：{answer}（{len(photos)} 張）")
     if not photos:
         return "Memora 沒有找到這趟旅程的照片，所以沒有日記可寫。"
     diary = await asyncio.to_thread(writer, trip, photos)
     listing = "\n".join(f"- {p['file_path']}" for p in photos)
-    return f"{diary}\n\n使用的照片：\n{listing}"
+    video = f"\n\nVlog：{vlog['video_url']}" if vlog and vlog.get("video_url") else ""
+    return f"{diary}{video}\n\n使用的照片：\n{listing}"
 
 
 async def relay_cleanup(memora: MemoraClient, ask_user: Callable[[str], str], say: Callable[[str], None] = print) -> Task:
@@ -123,14 +143,15 @@ async def relay_cleanup(memora: MemoraClient, ask_user: Callable[[str], str], sa
 async def main() -> None:
     parser = argparse.ArgumentParser(description="Travel diary agent that asks Memora for photos over A2A")
     parser.add_argument("trip", nargs="?", help="where the trip was, e.g. 大阪")
-    parser.add_argument("--then", help="a follow-up for Memora in the same conversation, e.g. 只要晚上的")
+    parser.add_argument("--then", help="when Memora has no such trip: a follow-up for the photo search, e.g. 只要晚上的")
+    parser.add_argument("--no-vlog", action="store_true", help="ask only for the photos, not a vlog")
     parser.add_argument("--cleanup", action="store_true", help="ask Memora for cleanup suggestions instead")
     parser.add_argument("--memora", default=settings.public_url, help="Memora's base URL")
     args = parser.parse_args()
     if not args.trip and not args.cleanup:
         parser.error("give a trip or --cleanup")
 
-    async with httpx.AsyncClient(timeout=120) as http:
+    async with httpx.AsyncClient(timeout=600) as http:  # making a vlog takes minutes
         memora = MemoraClient(http, args.memora)
         card = (await http.get(f"{args.memora}/.well-known/agent-card.json")).json()
         await memora.connect()
@@ -139,7 +160,8 @@ async def main() -> None:
             await relay_cleanup(memora, lambda question: input(f"\n{question}\n你的回答 > "))
             return
         claude = anthropic.Anthropic()
-        diary = await trip_diary(memora, args.trip, args.then, lambda trip, photos: write_diary(claude, trip, photos))
+        diary = await trip_diary(memora, args.trip, args.then, lambda trip, photos: write_diary(claude, trip, photos),
+                                 with_vlog=not args.no_vlog)
         print(f"\n—— {args.trip} 旅遊日記 ——\n{diary}")
 
 

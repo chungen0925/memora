@@ -14,11 +14,13 @@ const zh = {
     metadata: ["時間地點", "「2025 年夏天」「在京都」交給 SQL 精準篩選。"],
     semantic: ["畫面內容", "「夕陽海邊」轉成向量，用 pgvector 找語意相近的照片。"],
     mixed: ["混合", "先用條件篩選，再依語意排序；查不到會自動放寬一次。"],
+    vlog: ["剪 Vlog", "「幫我剪濟州島的 Vlog」找出那趟出遊，挑清楚、不重複的照片剪成影片。"],
   } as Record<Route, [string, string]>,
   route: {
     metadata: "SQL · 時間地點",
     semantic: "向量搜尋 · 畫面內容",
     mixed: "混合 · 先篩選再排序",
+    vlog: "Vlog · 出遊剪輯",
   } as Record<Route, string>,
   relaxed: "已自動放寬條件",
   count: (n: number) => `${n} 張`,
@@ -130,11 +132,13 @@ const en: Strings = {
     metadata: ["Time & place", "“Summer 2025” or “in Kyoto” becomes an exact SQL filter."],
     semantic: ["Content", "“Beach at sunset” becomes a vector; pgvector finds similar photos."],
     mixed: ["Mixed", "Filter first, then rank by meaning. If nothing matches, it relaxes once."],
+    vlog: ["Vlog", "“Make a vlog of my Jeju trip” finds the trip and cuts its sharpest, non-duplicate photos."],
   },
   route: {
     metadata: "SQL · time & place",
     semantic: "Vector search · content",
     mixed: "Mixed · filter, then rank",
+    vlog: "Vlog · trip video",
   },
   relaxed: "Search relaxed",
   count: (n: number) => `${n} photo${n === 1 ? "" : "s"}`,
@@ -235,6 +239,6 @@ const en: Strings = {
 export const STRINGS: Record<Lang, Strings> = { zh, en };
 
 export const EXAMPLES: Record<Lang, string[]> = {
-  zh: ["2025 年夏天拍的照片", "有夕陽的海邊照", "在日本拍的食物照片", "2025 年在京都拍的照片"],
-  en: ["Photos from summer 2025", "Beach at sunset", "Food photos taken in Japan", "Photos taken in Kyoto in 2025"],
+  zh: ["2025 年夏天拍的照片", "有夕陽的海邊照", "在日本拍的食物照片", "幫我剪京都的 Vlog"],
+  en: ["Photos from summer 2025", "Beach at sunset", "Food photos taken in Japan", "Make a vlog of my Kyoto trip"],
 };

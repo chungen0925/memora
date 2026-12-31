@@ -1,7 +1,7 @@
 """Memora as an A2A agent: other agents can ask it for photos over the A2A protocol.
 
 The agent card is served at /.well-known/agent-card.json and the JSON-RPC
-endpoint at /a2a. Two skills:
+endpoint at /a2a. Three skills:
 
 - search_photos: the same agent as the web chat (app/agent.py). Follow-ups work
   within one A2A context: send the next message with the same context_id.
@@ -10,6 +10,9 @@ endpoint at /a2a. Two skills:
   only relays the user's answer; even "approve" only puts the photos on the
   cleanup list. Nothing is moved or deleted here: moving to the trash happens
   only in Memora's own cleanup page, behind its confirmation dialog.
+- trip_highlights: the best photos of one trip (app.trips), picked the way a
+  vlog picks them (app.vlog: sharp, no duplicates, every day of the trip);
+  when the message asks for a vlog, the video is made too and its URL returned.
 """
 
 import asyncio
@@ -38,9 +41,13 @@ from fastapi import FastAPI
 RPC_PATH = "/a2a"
 HISTORY_TURNS = 4  # earlier turns of a context passed to the planner, as in the web chat
 CLEANUP_ARTIFACT = "cleanup-suggestions"
+HIGHLIGHT_PHOTOS = 12
 
 CLEANUP_WORDS = re.compile(r"清理|清掉|刪除|删除|重複|重复|相似|整理相簿|cleanup|clean up|duplicate|tidy", re.I)
 APPROVE_WORDS = re.compile(r"^\s*(同意|好|可以|確定|确定|approve|approved|yes|ok)\s*[。.!！]?\s*$", re.I)
+TRIP_WORDS = re.compile(r"精選|vlog|影片|短片|剪|遊記|游记|日記|highlight|best photos|reel|travel diary", re.I)
+VLOG_WORDS = re.compile(r"vlog|影片|短片|剪|video|reel", re.I)
+HORIZONTAL_WORDS = re.compile(r"橫|横|youtube|16:9|horizontal|landscape", re.I)
 DECLINE_WORDS = re.compile(r"^\s*(不同意|不要|不用|取消|拒絕|拒绝|decline|no|cancel)\s*[。.!！]?\s*$", re.I)
 
 
@@ -49,8 +56,9 @@ def build_card(base_url: str) -> AgentCard:
         name="Memora",
         description=(
             "Personal photo library agent. Finds photos by time, place, people, text written in the photo "
-            "and content, in Chinese or English, and suggests duplicates to clean up. It never deletes photos: "
-            "the user approves every cleanup in Memora itself."
+            "and content, in Chinese or English; gives the best photos of a trip and makes a vlog of it; "
+            "suggests duplicates to clean up. It never deletes photos: the user approves every cleanup in "
+            "Memora itself."
         ),
         version="1.0.0",
         supported_interfaces=[
@@ -86,6 +94,18 @@ def build_card(base_url: str) -> AgentCard:
                 tags=["photos", "cleanup", "human-in-the-loop"],
                 examples=["幫我整理重複的照片", "suggest duplicate photos to clean up"],
             ),
+            AgentSkill(
+                id="trip_highlights",
+                name="Trip highlights and vlog",
+                description=(
+                    "Name a trip by place or month (濟州島, Osaka 2026-10). Returns the trip and its best photos "
+                    "as JSON: sharp, no duplicates or bursts, spread over every day. Ask for a vlog (Vlog, 影片, "
+                    "video) and the video is made too (vertical unless 橫式/horizontal is asked); its URL is in "
+                    "the reply. Making a vlog takes up to a few minutes."
+                ),
+                tags=["photos", "trips", "vlog", "travel"],
+                examples=["濟州島的精選照片", "濟州島的精選照片和 Vlog", "best photos and a vlog of my Osaka trip"],
+            ),
         ],
     )
 
@@ -97,10 +117,16 @@ class Backend:
     search: Callable[[str, list[dict]], dict]  # question, history -> {"answer", "plan", "photos"}
     suggest: Callable[[], list[dict]]  # photos suggested for removal and not decided yet
     approve: Callable[[list[int]], int]  # put on the cleanup list; returns how many
+    # text, make a vlog too, orientation -> {"answer", "trip", "photos", "vlog"}
+    highlights: Callable[[str, bool, str], dict] | None = None
 
 
 def wants_cleanup(text: str) -> bool:
     return bool(CLEANUP_WORDS.search(text))
+
+
+def wants_trip(text: str) -> bool:
+    return bool(TRIP_WORDS.search(text))
 
 
 def consent(text: str) -> bool | None:
@@ -142,6 +168,8 @@ class MemoraExecutor(AgentExecutor):
             await updater.reject(self._say(updater, "請用文字描述要找的照片 / Please describe the photos in text."))
         elif wants_cleanup(text):
             await self._suggest_cleanup(updater)
+        elif wants_trip(text) and self.backend.highlights is not None:
+            await self._highlights(updater, task.context_id, text)
         else:
             await self._search(updater, task.context_id, text)
 
@@ -162,6 +190,21 @@ class MemoraExecutor(AgentExecutor):
         await updater.add_artifact(
             [new_text_part(result["answer"]), new_data_part({"photos": result["photos"], "plan": result["plan"]})],
             name="photos",
+        )
+        await updater.complete()
+
+    async def _highlights(self, updater: TaskUpdater, context_id: str, text: str) -> None:
+        await updater.start_work()
+        orientation = "horizontal" if HORIZONTAL_WORDS.search(text) else "vertical"
+        result = await asyncio.to_thread(self.backend.highlights, text, bool(VLOG_WORDS.search(text)), orientation)
+        if result["trip"] is None:
+            # "照片裡有剪刀" mentions no trip: it is an ordinary search.
+            await self._search(updater, context_id, text)
+            return
+        await updater.add_artifact(
+            [new_text_part(result["answer"]),
+             new_data_part({"trip": result["trip"], "photos": result["photos"], "vlog": result["vlog"]})],
+            name="trip-highlights",
         )
         await updater.complete()
 
@@ -241,7 +284,37 @@ def memora_backend() -> Backend:
             cleanup.decide(conn, photo_ids, "remove")
         return len(photo_ids)
 
-    return Backend(search=search, suggest=suggest, approve=approve)
+    def highlights(text: str, with_vlog: bool, orientation: str) -> dict:
+        from app import repository, trips, vlog
+        from app.config import settings
+
+        base = settings.public_url.rstrip("/")
+        with connect() as conn:
+            found = trips.match_text(conn, text)
+            if not found:
+                return {
+                    "answer": "找不到這趟出遊；請說出遊的地點或年月，例如「濟州島」/ No trip matches; name its place or "
+                              "month, e.g. Jeju.",
+                    "trip": None, "photos": [], "vlog": None,
+                }
+            trip = found[0]
+            chosen = vlog.select(vlog.candidates(conn, trip["id"]), HIGHLIGHT_PHOTOS, conn).chosen
+            photos = [
+                {**services._photo_out(p).model_dump(mode="json"), "thumbnail_url": f"{base}/api/photos/{p['id']}/thumb"}
+                for p in repository.get_photos(conn, [c["id"] for c in chosen])
+            ]
+            job = None
+            if with_vlog:
+                done = services.vlog_out(vlog.make(conn, trip["id"], orientation=orientation)).model_dump(mode="json")
+                job = {**done, "video_url": f"{base}{done['video_url']}" if done["video_url"] else None}
+        trip_json = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in trip.items()}
+        answer = f"「{trip['name']}」的 {len(photos)} 張精選照片 / {len(photos)} highlights of {trip['name']}"
+        if job:
+            answer += (f"；Vlog 已完成：{job['video_url']}" if job["status"] == "done"
+                       else f"；Vlog 失敗：{job['error']}")
+        return {"answer": answer, "trip": trip_json, "photos": photos, "vlog": job}
+
+    return Backend(search=search, suggest=suggest, approve=approve, highlights=highlights)
 
 
 def mount(app: FastAPI, base_url: str, backend: Backend | None = None) -> None:

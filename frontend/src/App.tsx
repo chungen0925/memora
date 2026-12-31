@@ -7,6 +7,7 @@ import {
   CleanIcon,
   CloseIcon,
   DatabaseIcon,
+  FilmIcon,
   GlobeIcon,
   ImageIcon,
   LayersIcon,
@@ -23,6 +24,7 @@ import { EXAMPLES, Lang, STRINGS, Strings } from "./i18n";
 import CleanupView from "./CleanupView";
 import PeopleView from "./PeopleView";
 import TripsView from "./TripsView";
+import { VlogResult } from "./VlogPanel";
 
 interface Turn {
   id: number;
@@ -37,6 +39,7 @@ const ROUTE_ICON: Record<Route, () => React.JSX.Element> = {
   metadata: DatabaseIcon,
   semantic: SparkIcon,
   mixed: LayersIcon,
+  vlog: FilmIcon,
 };
 
 function formatPlace(photo: Photo, t: Strings) {
@@ -434,6 +437,7 @@ export default function App() {
                       <span className="badge muted">{t.count(result.photos.length)}</span>
                     </div>
                     <p className="answer-text">{result.answer}</p>
+                    {result.vlog && <VlogResult vlog={result.vlog} t={t} />}
                     <Gallery photos={result.photos} t={t} onOpen={(index) => setOpened({ photos: result.photos, index })} />
                     <PlanChips plan={result.plan} t={t} />
                   </div>

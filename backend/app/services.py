@@ -55,7 +55,10 @@ def chat(
     question: str,
     history: list[dict] | None = None,
 ) -> ChatResponse:
-    graph = build_graph(conn, ClaudeLlm(client), embedding.embed_query)
+    def start_vlog(trip_id: int, orientation: str) -> dict:
+        return vlog_out(vlog.get_vlog(conn, vlog.start(conn, trip_id, orientation=orientation))).model_dump(mode="json")
+
+    graph = build_graph(conn, ClaudeLlm(client), embedding.embed_query, make_vlog=start_vlog)
     state = graph.invoke({"question": question, "history": history or []})
     photos = repository.get_photos(conn, state["photo_ids"])
     plan = state["plan"]
@@ -65,6 +68,8 @@ def chat(
         route=plan.route,
         relaxed=state["attempts"] > 0,
         plan=plan.model_dump(),
+        vlog=state.get("vlog"),
+        trip=TripOut(**state["trip"]) if state.get("trip") else None,
     )
 
 

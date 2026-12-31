@@ -20,6 +20,7 @@ Usage: uv run python -m app.trips          # detect and list
 
 import argparse
 import math
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -297,6 +298,33 @@ def find_trips(conn: psycopg.Connection, query: str) -> list[dict]:
         ).lower()
         if all(w.lower() in haystack for w in words):
             found.append(trip)
+    return found
+
+
+MONTH = re.compile(r"(20\d{2})\s*(?:-|/|年)\s*(\d{1,2})")
+
+
+def _place_keys(trip: dict) -> set[str]:
+    keys = {trip["region"], REGION_ZH.get(trip["region"] or ""), COUNTRY_ZH.get(trip["country_code"] or "")}
+    # The name's places, as the user may have renamed it: "2026-12 濟州島、首爾" -> 濟州島, 首爾
+    keys |= set(re.split(r"[、,\s]+", MONTH.sub(" ", trip["name"])))
+    return {k.lower() for k in keys if k and len(k) >= 2}
+
+
+def match_text(conn: psycopg.Connection, text: str) -> list[dict]:
+    """Trips a sentence talks about: "幫我剪濟州島的 Vlog", "best photos from Osaka 2026-10".
+    A place of the trip must appear in the text; a month in the text must match too.
+    Most recent first."""
+    lowered = text.lower()
+    month = MONTH.search(text)
+    found = []
+    for trip in list_trips(conn):
+        if not any(key in lowered for key in _place_keys(trip)):
+            continue
+        if month and (trip["started_at"].year, trip["started_at"].month) != (int(month[1]), int(month[2])) \
+                and (trip["ended_at"].year, trip["ended_at"].month) != (int(month[1]), int(month[2])):
+            continue
+        found.append(trip)
     return found
 
 

@@ -83,3 +83,27 @@ export default function VlogPanel({ tripId, t }: { tripId: number; t: Strings })
     </section>
   );
 }
+
+/** A vlog started from the chat: follows it until the video is ready. */
+export function VlogResult({ vlog, t }: { vlog: Vlog; t: Strings }) {
+  const [job, setJob] = useState(vlog);
+  const rendering = job.status === "queued" || job.status === "running";
+  useEffect(() => {
+    if (!rendering) return;
+    const timer = window.setInterval(() => {
+      getVlog(job.id).then(setJob).catch(() => undefined);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [job.id, rendering]);
+  if (rendering) return <p className="muted">{t.vlogRendering}</p>;
+  if (job.status === "failed") return <p className="error">{job.error}</p>;
+  if (!job.video_url) return null;
+  return (
+    <div className={`vlog-player ${job.orientation}`}>
+      <video src={job.video_url} controls preload="metadata" />
+      <a href={job.video_url} download>
+        {t.vlogDownload(job.clip_count, Math.round(job.duration_seconds ?? 0))}
+      </a>
+    </div>
+  );
+}

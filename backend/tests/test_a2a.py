@@ -36,6 +36,27 @@ class FakeMemora:
         return Backend(search=self.search, suggest=self.suggest, approve=self.approve)
 
 
+class FakeMemoraWithTrips(FakeMemora):
+    def __init__(self) -> None:
+        super().__init__()
+        self.highlight_calls: list[tuple[str, bool, str]] = []
+
+    def highlights(self, text: str, with_vlog: bool, orientation: str) -> dict:
+        self.highlight_calls.append((text, with_vlog, orientation))
+        if "濟州" not in text:
+            return {"answer": "找不到", "trip": None, "photos": [], "vlog": None}
+        vlog = {"status": "done", "video_url": "http://memora.test/api/vlogs/5/video"} if with_vlog else None
+        return {
+            "answer": "「2026-12 濟州島」的 2 張精選照片",
+            "trip": {"id": 1, "name": "2026-12 濟州島"},
+            "photos": [{"id": 11, "file_path": "jeju/11.jpg"}, {"id": 12, "file_path": "jeju/12.jpg"}],
+            "vlog": vlog,
+        }
+
+    def backend(self) -> Backend:
+        return Backend(search=self.search, suggest=self.suggest, approve=self.approve, highlights=self.highlights)
+
+
 def run(fake: FakeMemora, steps):
     """Run an async conversation against a fresh A2A app."""
     app = FastAPI()
@@ -60,7 +81,7 @@ def run(fake: FakeMemora, steps):
 def test_card_lists_both_skills_and_the_rpc_url():
     card = run(FakeMemora(), lambda card, send: asyncio.sleep(0, card))
     assert card["name"] == "Memora"
-    assert [s["id"] for s in card["skills"]] == ["search_photos", "cleanup_suggestions"]
+    assert [s["id"] for s in card["skills"]] == ["search_photos", "cleanup_suggestions", "trip_highlights"]
     assert card["supportedInterfaces"][0]["url"] == f"{BASE}/a2a"
 
 
@@ -160,5 +181,52 @@ def test_travel_diary_agent_asks_memora_and_writes_from_its_photos():
     diary, cleanup = asyncio.run(go())
     assert diary.startswith("今天在大阪。") and "osaka/3.jpg" in diary
     assert written[0][0] == "大阪" and [int(p["id"]) for p in written[0][1]] == [3]
-    assert fake.searches[1][1][0]["question"] == "找我在大阪拍的照片"  # the follow-up kept the context
+    # No trip_highlights in this backend: the diary agent fell back to search, and the follow-up kept the context.
+    assert fake.searches[1][1][0]["question"] == "大阪的精選照片和 Vlog"
     assert cleanup.status.state == TaskState.TASK_STATE_COMPLETED and fake.approved == []
+
+
+def test_trip_highlights_return_photos_and_the_vlog():
+    fake = FakeMemoraWithTrips()
+
+    async def steps(card, send):
+        return await send("濟州島的精選照片和橫式 Vlog")
+
+    task = run(fake, steps)
+    assert task.status.state == TaskState.TASK_STATE_COMPLETED
+    assert fake.highlight_calls == [("濟州島的精選照片和橫式 Vlog", True, "horizontal")]
+    artifact = task.artifacts[0]
+    assert artifact.name == "trip-highlights"
+    data = get_data_parts(artifact.parts)[0]
+    assert [int(p["id"]) for p in data["photos"]] == [11, 12]
+    assert data["vlog"]["video_url"].endswith("/api/vlogs/5/video")
+
+
+def test_vlog_words_without_a_trip_are_an_ordinary_search():
+    fake = FakeMemoraWithTrips()
+
+    async def steps(card, send):
+        return await send("照片裡有人在剪頭髮")
+
+    task = run(fake, steps)
+    assert fake.highlight_calls and fake.searches[0][0] == "照片裡有人在剪頭髮"
+    assert task.artifacts[0].name == "photos"
+
+
+def test_travel_diary_uses_the_highlights_and_links_the_vlog():
+    from demo_agents.travel_diary import MemoraClient, trip_diary
+
+    fake = FakeMemoraWithTrips()
+    app = FastAPI()
+    a2a_agent.mount(app, BASE, fake.backend())
+    written = []
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as http:
+            return await trip_diary(MemoraClient(http, BASE), "濟州島", None,
+                                    lambda trip, photos: written.append(photos) or "跨年在濟州島。", say=lambda _: None)
+
+    diary = asyncio.run(go())
+    assert diary.startswith("跨年在濟州島。")
+    assert "Vlog：http://memora.test/api/vlogs/5/video" in diary and "jeju/12.jpg" in diary
+    assert [int(p["id"]) for p in written[0]] == [11, 12] and fake.searches == []

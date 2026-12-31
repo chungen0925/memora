@@ -1,4 +1,4 @@
-export type Route = "metadata" | "semantic" | "mixed";
+export type Route = "metadata" | "semantic" | "mixed" | "vlog";
 
 export interface Photo {
   id: number;
@@ -44,6 +44,8 @@ export interface Plan {
 export interface ChatResponse {
   answer: string;
   photos: Photo[];
+  vlog?: Vlog | null; // route "vlog": the video being made
+  trip?: Trip | null;
   route: Route;
   relaxed: boolean;
   plan: Plan;

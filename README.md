@@ -11,7 +11,7 @@ Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL�
 
 照片上的文字（招牌、菜單、票券、看板）也會被讀出來：可以問「寫著江爸豆花的招牌」「有 LOTTERIA 招牌的照片」。讀字用 Azure AI Document Intelligence（`prebuilt-read`），還沒設定 Azure 時改由 Claude 讀。
 
-**別的 agent 也能找 Memora 要照片**：Memora 依照 [A2A（Agent2Agent）協定](https://a2a-protocol.org) 對外提供 agent 名片和 JSON-RPC 端點。附了一個示範用的「旅遊日記 agent」：它只知道 Memora 的網址，透過 A2A 要大阪的照片、追問「只要晚上的」，再寫成遊記。別的 agent 要求清理照片時，Memora 會停下來等使用者自己回答，而且就算同意也只放進清理清單，不會刪任何檔案。
+**別的 agent 也能找 Memora 要照片**：Memora 依照 [A2A（Agent2Agent）協定](https://a2a-protocol.org) 對外提供 agent 名片和 JSON-RPC 端點。附了一個示範用的「旅遊日記 agent」：它只知道 Memora 的網址，透過 A2A 跟 Memora 要某一趟出遊的精選照片和 Vlog，再寫成遊記、附上影片連結；Memora 找不到那趟出遊時，就改成搜尋照片並追問（例如「只要晚上的」）。別的 agent 要求清理照片時，Memora 會停下來等使用者自己回答，而且就算同意也只放進清理清單，不會刪任何檔案。
 
 **智慧清理建議**：找出重複的照片（縮小、重新存檔、調亮的副本）和幾秒內連拍的相似照片，每組建議保留哪一張，Claude 會看過照片並說明每一張的理由（例如「明顯模糊」「右側人物被切邊」）。Memora 不會自動刪除任何照片：每一張都要你按下同意，才會列入清理清單；要移到資源回收區還要再確認一次，30 天內都能還原。原始規格見 [photo-agent-project-spec.md](photo-agent-project-spec.md)。
 
@@ -162,9 +162,10 @@ flowchart LR
 
 **別的 agent 怎麼用 Memora？（A2A）**
 
-- **名片**：`GET /.well-known/agent-card.json` 列出兩個技能：`search_photos`（找照片）、`cleanup_suggestions`（清理建議），以及 JSON-RPC 端點 `/a2a`。呼叫方讀名片就知道 Memora 會什麼、怎麼連，不必知道資料庫或內部 API。
+- **名片**：`GET /.well-known/agent-card.json` 列出三個技能：`search_photos`（找照片）、`cleanup_suggestions`（清理建議）、`trip_highlights`（出遊精選與 Vlog），以及 JSON-RPC 端點 `/a2a`。呼叫方讀名片就知道 Memora 會什麼、怎麼連，不必知道資料庫或內部 API。
 - **找照片**：跟網頁聊天用同一個 agent。回傳一段文字回答，加一份 JSON（每張照片的 id、路徑、時間、地點、描述、人物、照片上的字、縮圖網址），呼叫方的程式可以直接用。
 - **追問**：同一個 A2A context 裡的訊息算同一段對話，Memora 記得最近 4 輪的條件，跟網頁的追問一樣。
+- **出遊精選與 Vlog**（`trip_highlights` 技能）：說出遊的地點或年月（「濟州島的精選照片和 Vlog」），Memora 回傳那趟出遊與 12 張精選照片（跟剪 Vlog 同一套選片：清楚、不重複、每天都有）；訊息提到 Vlog / 影片時會等影片剪好，附上網址。沒有對應的出遊時當成一般搜尋。
 - **清理要使用者本人回答**：任務會停在 A2A 的 `input-required` 狀態，呼叫方要把問題轉給使用者，再把回答送回同一個任務。只接受明確的「同意」或「不要」，其他回答會再問一次。同意也只是放進清理清單；移到資源回收區只能在 Memora 的清理頁按確認，A2A 沒有任何會搬動或刪除檔案的路徑。
 - **為什麼不把 Memora 內部拆成好幾個 agent？** 搜尋、人臉、讀字、清理拆開只會多出網路呼叫和延遲，功能不會變好。A2A 用在真的需要跨 agent 的地方：讓 Memora 之外的 agent 來用它。
 - **跟 MCP 的差別**：MCP 是 agent 呼叫工具，A2A 是 agent 跟 agent 協作，有任務狀態、可以來回對話，清理這種「要等人回答」的流程剛好用得上。
@@ -224,7 +225,8 @@ cd frontend && npm install && npm run dev
 
 # 6.（選用）用另一個 agent 透過 A2A 呼叫 Memora，後端要先啟動
 cd backend
-uv run python -m demo_agents.travel_diary 大阪 --then 只要晚上的   # 寫遊記，會呼叫 Claude
+uv run python -m demo_agents.travel_diary 京都                  # 精選照片 + Vlog，寫成遊記（會呼叫 Claude）
+uv run python -m demo_agents.travel_diary 大阪 --then 只要晚上的   # 沒有這趟出遊時改成搜尋，再追問
 uv run python -m demo_agents.travel_diary --cleanup               # 清理建議，等你回答「同意」或「不要」
 ```
 
@@ -248,12 +250,12 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 | [test_vlog.py](backend/tests/test_vlog.py) | 排除截圖與已同意清理、連拍只留最清晰、模糊照相對整趟排除、每天都有且有人臉優先、影片最多三分之一、實際出片（直式尺寸、HEIC 轉正、沒有聲音的影片、背景音樂循環後裁切）、中文字卡、工作紀錄、沒照片的出遊回報原因、音樂只能用 music 資料夾裡的檔案 |
 | [test_vision.py](backend/tests/test_vision.py) | 標籤寫入、拒絕回應不寫入、已標籤不重送、批次模式（被截斷、失敗的請求不寫入）（假 client） |
 | [test_embedding.py](backend/tests/test_embedding.py) | 向量維度與正規化、中文問題找到對的描述 |
-| [test_agent.py](backend/tests/test_agent.py) | 三條路線、混合先篩選、放寬最多一次、萬用字元當一般文字、人物條件、放寬不丟人物、沒命名的人不放寬、追問帶上前幾輪的條件（假 Claude） |
+| [test_agent.py](backend/tests/test_agent.py) | 三條搜尋路線與 Vlog 路線（找到出遊並開始剪、多趟符合用最近的、找不到就說明、從句子裡認出出遊）、混合先篩選、放寬最多一次、萬用字元當一般文字、人物條件、放寬不丟人物、沒命名的人不放寬、追問帶上前幾輪的條件（假 Claude） |
 | [test_faces.py](backend/tests/test_faces.py) | 相似的臉分成一組、同一張照片不合併、門檻、命名後自動套用、名字不分大小寫、手動移除後不再自動命名、真實照片鏡像縮小後仍認得出同一張臉 |
 | [test_cleanup.py](backend/tests/test_cleanup.py) | 雜湊抓得到縮小/壓縮/調亮的副本、不同照片距離夠遠、模糊降低清晰度、重複不看時間、連拍要時間接近、挑最大副本與最清晰的連拍、Claude 理由不出現照片編號、至少保留一張、同意→清單→復原、照片不會被刪 |
 | [test_trash.py](backend/tests/test_trash.py) | 只移動已同意的照片、不碰 photos/ 以外的檔案、搬移失敗會復原、還原後改成保留、過期才清、搜尋看不到回收區的照片、Live Photo 的影片跟著進出回收區、清掉後記住內容雜湊 |
 | [test_ocr.py](backend/tests/test_ocr.py) | Azure 結果轉成比例位置與最低信心、送 `prebuilt-read`、送出的圖沒有 EXIF 且縮小、Claude 讀字、讀字失敗不中斷、文字比對不分大小寫空白、萬用字元當一般文字、文字進向量（假 client） |
-| [test_a2a.py](backend/tests/test_a2a.py) | 用官方 A2A client 呼叫：名片列出兩個技能、回傳照片 JSON、同一個 context 追問帶上條件、清理停在 input-required、回答不明確再問一次、同意只列清單、拒絕不變更、旅遊日記 agent 全流程（假後端） |
+| [test_a2a.py](backend/tests/test_a2a.py) | 用官方 A2A client 呼叫：名片列出三個技能、回傳照片 JSON、同一個 context 追問帶上條件、清理停在 input-required、回答不明確再問一次、同意只列清單、拒絕不變更、旅遊日記 agent 全流程、出遊精選與橫式 Vlog、提到「剪」但沒有出遊時當成搜尋、旅遊日記用精選照片並附上 Vlog 連結（假後端） |
 | [test_evaluate.py](backend/tests/test_evaluate.py) | 評估的計分方式 |
 | [test_api.py](backend/tests/test_api.py) | 縮圖、輸入驗證、`/ingest` 只能讀 photos/ 底下、人物 API 與臉部裁切、清理 API、回收區沒有確認就 422、歷史最多 6 輪 |
 | [test_demo.py](backend/tests/test_demo.py) | spec 的四個 demo 問題，中英文各一次，並檢查回答語言 |
@@ -276,7 +278,8 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 - 目前範例照片的文字是 Claude 讀的；設定 Azure 後執行 `python -m app.ocr --rescan` 重新讀。
 - 文字比對是子字串比對，簡繁體、全形半形不會互相轉換（「臺北」找不到「台北」）。
 - A2A 沒有驗證，只綁定 127.0.0.1；任務和對話記在記憶體，後端重啟就清掉。要給外部 agent 用，要先加上驗證（名片可以宣告 OAuth 等方式）並把任務存進資料庫。
-- A2A 判斷要用哪個技能是看關鍵字（清理、重複、duplicate…），沒提到就當成找照片。
+- A2A 判斷要用哪個技能是看關鍵字（清理、重複 → 清理；精選、Vlog、影片、遊記 → 出遊精選），都沒有就當成找照片。
+- A2A 要 Vlog 時會等影片剪完才回覆（照片多時要幾分鐘），呼叫方的逾時要設長一點；網頁聊天則是在背景剪，前端輪詢。
 - 追問只記得條件，不記得上一輪回傳了哪些照片，所以「第二張再大一點」這種指著結果的追問做不到。
 
 ## 未來規劃

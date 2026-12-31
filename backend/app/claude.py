@@ -17,6 +17,8 @@ route：
 - metadata：只問時間、地點、相機、照片裡的特定人物、照片上寫的字（例如「2025 年夏天拍的照片」「在京都拍的」「有媽媽的照片」「寫著 BRLO 的照片」"photos taken in Kyoto"）。
 - semantic：只問畫面內容（例如「有夕陽的海邊照」「跟朋友吃飯」"beach at sunset"）。
 - mixed：同時有時間、地點或人物，又有畫面內容（例如「在日本拍的食物照片」「媽媽在海邊的照片」"food photos from Japan"）。
+- vlog：要把某一趟出遊剪成影片（例如「幫我剪濟州島的 Vlog」「做一支大阪旅遊的短片，橫式的」"make a vlog of my Jeju trip"）。
+  只是找影片檔不算，那是一般搜尋。
 
 規則：
 - 日期用 YYYY-MM-DD，date_to 包含當天。「夏天」= 6/1 到 8/31；「去年」以今天推算；只有年份就是整年。
@@ -29,6 +31,8 @@ route：
 - text：問題指定照片上「寫著」「印著」「招牌是」的字（店名、品牌、票券上的字），照照片上可能印的原文填，
   例如「寫著江爸豆花的招牌」填「江爸豆花」、"the LOTTERIA sign" 填 "LOTTERIA"、「星巴克的招牌」填 "STARBUCKS"。
   沒有指定文字就留空；只說「有招牌」「有字」不算。填了 text 之後，semantic_query 只留畫面內容（例如「招牌」），沒有就留空，route 用 metadata 或 mixed。
+- vlog 路線：trip 照問題原文填出遊的地點或年月（「濟州島」「2026 年 12 月的日本」）；place 填英文地區名（濟州島 Jeju、大阪 Osaka）；
+  orientation 在問題提到橫式、YouTube、16:9 時填 horizontal，否則填 vertical。其他條件留空。
 - 問題沒提到的條件一律留空，不要自己加。
 - note：一句話說明你怎麼理解這個問題，用跟問題相同的語言（英文問題就寫英文）。"""
 
