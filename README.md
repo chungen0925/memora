@@ -96,7 +96,7 @@ flowchart LR
 | LLM | Claude Haiku 5.5（`claude-haiku-5-5`） | 設定在 [config.py](backend/app/config.py) |
 | Embedding | `intfloat/multilingual-e5-small`，本機執行 | [embedding.py](backend/app/embedding.py) |
 | 資料庫 | PostgreSQL 17 + pgvector（HNSW 索引） | [001_photos.sql](backend/db/init/001_photos.sql)、[004_trash_and_indexes.sql](backend/db/init/004_trash_and_indexes.sql) |
-| 匯入 | Pillow、pillow-heif、reverse_geocoder | [ingest.py](backend/app/ingest.py)、[exif.py](backend/app/exif.py)、[vision.py](backend/app/vision.py) |
+| 匯入 | Pillow、pillow-heif、reverse_geocoder、ffprobe/ffmpeg（影片） | [ingest.py](backend/app/ingest.py)、[media.py](backend/app/media.py)、[organize.py](backend/app/organize.py)、[exif.py](backend/app/exif.py)、[vision.py](backend/app/vision.py)、[006_ingest.sql](backend/db/init/006_ingest.sql) |
 | 人臉 | OpenCV YuNet（偵測）+ SFace（辨識），本機執行 | [faces.py](backend/app/faces.py)、[002_faces.sql](backend/db/init/002_faces.sql) |
 | 清理 | 感知雜湊（DCT pHash）、Laplacian 清晰度、Claude 看圖挑選 | [cleanup.py](backend/app/cleanup.py)、[003_cleanup.sql](backend/db/init/003_cleanup.sql) |
 | 照片文字 | Azure AI Document Intelligence `prebuilt-read`（未設定時用 Claude）、pg_trgm | [ocr.py](backend/app/ocr.py)、[005_photo_text.sql](backend/db/init/005_photo_text.sql) |
@@ -196,6 +196,8 @@ docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < b
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/003_cleanup.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/004_trash_and_indexes.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/005_photo_text.sql
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/006_ingest.sql
+(cd backend && uv run python -m app.ingest --backfill-hash)   # 補上舊照片的內容雜湊
 
 # 2. Claude API 登入
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
@@ -236,13 +238,14 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 
 | 測試 | 涵蓋 |
 |---|---|
-| [test_ingest.py](backend/tests/test_ingest.py) | EXIF、南緯西經、HEIC、轉正方向、壞檔不中斷、重跑跳過 |
+| [test_ingest.py](backend/tests/test_ingest.py) | EXIF、南緯西經、HEIC、轉正方向、壞檔不中斷、重跑跳過、同內容換檔名只存一筆、搬位置保留標籤、中斷重跑只補新的、回收區與已清掉的照片不會回來、PNG 是截圖、Live Photo 一筆帶影片、影片讀時間地點並產生封面、開原檔的掃描跳過影片、縮圖資料夾不能跨資料庫 |
+| [test_organize.py](backend/tests/test_organize.py) | 依年月/類型分類、.AAE 跟著照片、預覽不動檔案、複製不搬移、匯出裡的重複與第二次執行都跳過、撞名時 Live Photo 一起改名、資料庫已有的照片連同影片跳過、CSV 報告 |
 | [test_vision.py](backend/tests/test_vision.py) | 標籤寫入、拒絕回應不寫入、已標籤不重送、批次模式（被截斷、失敗的請求不寫入）（假 client） |
 | [test_embedding.py](backend/tests/test_embedding.py) | 向量維度與正規化、中文問題找到對的描述 |
 | [test_agent.py](backend/tests/test_agent.py) | 三條路線、混合先篩選、放寬最多一次、萬用字元當一般文字、人物條件、放寬不丟人物、沒命名的人不放寬、追問帶上前幾輪的條件（假 Claude） |
 | [test_faces.py](backend/tests/test_faces.py) | 相似的臉分成一組、同一張照片不合併、門檻、命名後自動套用、名字不分大小寫、手動移除後不再自動命名、真實照片鏡像縮小後仍認得出同一張臉 |
 | [test_cleanup.py](backend/tests/test_cleanup.py) | 雜湊抓得到縮小/壓縮/調亮的副本、不同照片距離夠遠、模糊降低清晰度、重複不看時間、連拍要時間接近、挑最大副本與最清晰的連拍、Claude 理由不出現照片編號、至少保留一張、同意→清單→復原、照片不會被刪 |
-| [test_trash.py](backend/tests/test_trash.py) | 只移動已同意的照片、不碰 photos/ 以外的檔案、搬移失敗會復原、還原後改成保留、過期才清、搜尋看不到回收區的照片 |
+| [test_trash.py](backend/tests/test_trash.py) | 只移動已同意的照片、不碰 photos/ 以外的檔案、搬移失敗會復原、還原後改成保留、過期才清、搜尋看不到回收區的照片、Live Photo 的影片跟著進出回收區、清掉後記住內容雜湊 |
 | [test_ocr.py](backend/tests/test_ocr.py) | Azure 結果轉成比例位置與最低信心、送 `prebuilt-read`、送出的圖沒有 EXIF 且縮小、Claude 讀字、讀字失敗不中斷、文字比對不分大小寫空白、萬用字元當一般文字、文字進向量（假 client） |
 | [test_a2a.py](backend/tests/test_a2a.py) | 用官方 A2A client 呼叫：名片列出兩個技能、回傳照片 JSON、同一個 context 追問帶上條件、清理停在 input-required、回答不明確再問一次、同意只列清單、拒絕不變更、旅遊日記 agent 全流程（假後端） |
 | [test_evaluate.py](backend/tests/test_evaluate.py) | 評估的計分方式 |
@@ -252,6 +255,8 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 ## 已知限制
 
 - 沒有 GPS 的照片無法用地點查到（例如截圖或某些相機），之後可以加手動標地點。
+- 沒有 EXIF 時間的截圖，資料庫裡的拍攝時間是空的（分類時會退回檔名、Spotlight、修改時間來決定放哪個月）。
+- 影片的標籤是看封面那一格產生的，不代表整段影片。
 - 地名是英文（`Kyoto`），由 Claude 把「京都」轉成英文再查。
 - `/ingest` 是同步執行，照片多時要等比較久；只在本機使用，也只綁定 127.0.0.1。
 - 目前的 demo 照片是 Wikimedia Commons 的公開照片，正式展示應換成自己的照片庫。
@@ -288,6 +293,39 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 6. 如果同一個人被分成好幾組，把每一組都取同一個名字即可；如果不同人被併在一起，在人物頁把錯的臉點掉。
 
 照片和臉都只在本機處理；只有長邊 1024px、去掉 GPS 的縮圖會送給 Claude 產生描述。
+
+## 匯入 iPhone 照片庫
+
+iPhone 整批匯出的幾千張照片，用另一個資料庫和照片資料夾，跟 demo 的 44 張分開：
+
+```sh
+# 0. 用「影像擷取」把 iPhone 匯出到 ~/Pictures/iPhone匯出（不要勾「匯入後刪除」）
+
+# 1. 第一次：建立照片庫的資料庫
+docker compose exec -T db sh -c 'createdb -U "$POSTGRES_USER" memora_library'
+for f in backend/db/init/00*.sql; do
+  docker compose exec -T db sh -c 'psql -q -U "$POSTGRES_USER" -d memora_library' < "$f"
+done
+
+# 2. 這個終端機改用照片庫（縮圖檔名是照片編號，每個資料庫要有自己的縮圖資料夾）
+export POSTGRES_DB=memora_library PHOTO_ROOT=~/Pictures/照片庫 THUMB_DIR=data/thumbs-library
+cd backend
+
+# 3. 分類：先預覽，看 CSV 報告沒問題再 --apply（預設複製，匯出資料夾不動）
+uv run python -m app.organize ~/Pictures/iPhone匯出 ~/Pictures/照片庫
+uv run python -m app.organize ~/Pictures/iPhone匯出 ~/Pictures/照片庫 --apply
+
+# 4. 匯入，之後照「啟動」第 3 步跑 vision、ocr、embedding、faces、cleanup
+uv run python -m app.ingest ~/Pictures/照片庫
+```
+
+- 分類結果：`照片庫/2026/2026-12/Photos`、`Screenshots`、`Videos`、`LivePhotos`、`Other`。
+- 判斷是不是同一張照片看內容（SHA-256），不看檔名：換了名字的同一張只存一份；之前清掉的照片，下次匯出也不會回來；在照片庫裡搬了檔案，重跑 ingest 只會更新路徑，標籤、人臉、文字都保留。
+- 中斷後重跑只會補新的檔案；每月接上手機再匯出一次，同樣兩個指令即可。
+- Live Photo 存成一筆照片，影片路徑記在 `live_video_path`，進出回收區時影片會跟著走。
+- 影片只記時間、GPS、長度，用 ffmpeg 抽一格當封面縮圖；不做人臉、文字、重複偵測。
+- 縮圖資料夾裡有 `.database` 標記，忘了設 `THUMB_DIR` 時 ingest 會拒絕執行，不會蓋掉另一個資料庫的縮圖。
+- 要用照片庫啟動後端，在同一個終端機（有上面三個環境變數）啟動 uvicorn。
 
 ## 專案結構
 

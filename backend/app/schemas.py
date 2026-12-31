@@ -56,6 +56,8 @@ class PhotoTextResponse(BaseModel):
 class IngestResponse(BaseModel):
     added: int
     skipped: int
+    duplicates: int = 0  # same content already stored
+    moved: int = 0  # known photo found at a new path
     failed: list[str]
     labelled: int
     label_failed: int

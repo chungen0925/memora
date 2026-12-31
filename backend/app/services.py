@@ -84,6 +84,8 @@ def ingest(conn: psycopg.Connection, client: anthropic.Anthropic, folder: str) -
     return IngestResponse(
         added=report.added,
         skipped=report.skipped,
+        duplicates=report.duplicates,
+        moved=report.moved,
         failed=[p.name for p, _ in report.failed],
         labelled=sum(1 for r in labels.results if r.label),
         label_failed=sum(1 for r in labels.results if not r.label),

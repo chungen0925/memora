@@ -111,3 +111,34 @@ def test_ingest_skips_the_trash_folder(root):
     (root / ".trash" / "1-a.jpg").write_bytes(b"x")
     (root / "trip" / "b.jpg").write_bytes(b"x")
     assert [p.name for p in find_photos(root)] == ["b.jpg"]
+
+
+def add_live(conn, still):
+    photo_id = add(conn, still)
+    video = still.with_suffix(".MOV")
+    video.write_bytes(b"fake mov")
+    conn.execute("UPDATE photos SET live_video_path = %s, content_hash = %s WHERE id = %s", (str(video), f"test-{photo_id}", photo_id))
+    return photo_id, video
+
+
+def test_live_photo_video_goes_to_trash_and_back_with_its_photo(conn, root, monkeypatch):
+    monkeypatch.setattr(conn, "commit", lambda: None)
+    photo_id, video = add_live(conn, root / "trip" / "IMG_1.HEIC")
+
+    trash.move_to_trash(conn, [photo_id])
+    assert not video.exists() and (root / ".trash" / f"{photo_id}-IMG_1.MOV").is_file()
+
+    trash.restore(conn, [photo_id])
+    assert video.is_file() and not (root / ".trash" / f"{photo_id}-IMG_1.MOV").exists()
+
+
+def test_purge_remembers_the_content_and_deletes_the_live_video(conn, root, tmp_path, monkeypatch):
+    monkeypatch.setattr(conn, "commit", lambda: None)
+    photo_id, _ = add_live(conn, root / "trip" / "IMG_2.HEIC")
+    trash.move_to_trash(conn, [photo_id])
+    conn.execute("UPDATE photos SET trashed_at = now() - interval '31 days' WHERE id = %s", (photo_id,))
+
+    trash.purge(conn, trash.expired(conn), thumb_dir=tmp_path)
+
+    assert not (root / ".trash" / f"{photo_id}-IMG_2.MOV").exists()
+    assert conn.execute("SELECT 1 FROM purged_hashes WHERE content_hash = %s", (f"test-{photo_id}",)).fetchone()

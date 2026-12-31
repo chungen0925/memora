@@ -25,3 +25,9 @@ dist/
 
 .DS_Store
 *.tsbuildinfo
+
+# reports from app.organize
+organize_report_*.csv
+# videos (Live Photo halves, clips)
+*.[mM][oO][vV]
+*.[mM][pP]4

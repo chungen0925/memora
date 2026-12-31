@@ -60,7 +60,7 @@ def sharpness(image: np.ndarray) -> float:
 
 
 def measure_pending(conn: psycopg.Connection, thumb_dir: Path = THUMB_DIR) -> int:
-    rows = conn.execute("SELECT id, file_path FROM photos WHERE phash IS NULL AND trashed_at IS NULL ORDER BY id").fetchall()
+    rows = conn.execute("SELECT id, file_path FROM photos WHERE phash IS NULL AND trashed_at IS NULL AND media_type <> 'video' ORDER BY id").fetchall()
     measured = 0
     for photo_id, file_path in rows:
         thumb = cv2.imread(str(thumb_dir / f"{photo_id}.jpg"))

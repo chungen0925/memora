@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -19,12 +19,20 @@ class Settings(BaseSettings):
     vision_model: str = "claude-haiku-5-5"
     agent_model: str = "claude-haiku-5-5"
     photo_root: Path = PROJECT_ROOT / "photos"  # /ingest only reads below here
+    # Thumbnails are named by photo id, so each database needs its own folder.
+    thumb_dir: Path = PROJECT_ROOT / "data" / "thumbs"
     # Azure AI Document Intelligence for reading text in photos. Optional: when
     # unset, Claude reads the text instead (see app/ocr.py).
     azure_docintel_endpoint: str | None = None
     azure_docintel_key: SecretStr | None = None
     # Where other agents reach this backend; goes into the A2A agent card.
     public_url: str = "http://127.0.0.1:8010"
+
+    @field_validator("photo_root", "thumb_dir")
+    @classmethod
+    def _expand_home(cls, value: Path) -> Path:
+        value = value.expanduser()  # PHOTO_ROOT=~/Pictures/照片庫 in .env
+        return value if value.is_absolute() else PROJECT_ROOT / value
 
 
 settings = Settings()

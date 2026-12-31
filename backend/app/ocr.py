@@ -173,7 +173,7 @@ class Report:
 def scan_pending(
     conn: psycopg.Connection, reader: Reader, limit: int | None = None, rescan: bool = False
 ) -> Report:
-    where = "trashed_at IS NULL" + ("" if rescan else " AND NOT text_scanned")
+    where = "trashed_at IS NULL AND media_type <> 'video'" + ("" if rescan else " AND NOT text_scanned")
     rows = conn.execute(
         f"SELECT id, file_path FROM photos WHERE {where} ORDER BY id LIMIT %s", (limit,)
     ).fetchall()

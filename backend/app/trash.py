@@ -41,17 +41,22 @@ def _inside_photo_root(path: Path) -> bool:
     return path.resolve().is_relative_to(settings.photo_root.resolve())
 
 
+def _companion_in_trash(photo_id: int, live_video_path: str) -> Path:
+    """Where the MOV half of a trashed Live Photo goes; it travels with its still."""
+    return trash_dir() / f"{photo_id}-{Path(live_video_path).name}"
+
+
 def move_to_trash(conn: psycopg.Connection, photo_ids: list[int]) -> MoveReport:
     """Trash the given photos that the user approved for cleanup."""
     rows = conn.execute(
-        "SELECT p.id, p.file_path FROM photos p JOIN cleanup_decisions d ON d.photo_id = p.id"
+        "SELECT p.id, p.file_path, p.live_video_path FROM photos p JOIN cleanup_decisions d ON d.photo_id = p.id"
         " WHERE p.id = ANY(%s) AND d.decision = 'remove' AND p.trashed_at IS NULL",
         (photo_ids,),
     ).fetchall()
     report = MoveReport()
     approved = {r[0] for r in rows}
     report.skipped += [(i, "not approved for cleanup") for i in photo_ids if i not in approved]
-    for photo_id, file_path in rows:
+    for photo_id, file_path, live_video_path in rows:
         source = Path(file_path)
         if not _inside_photo_root(source):
             report.skipped.append((photo_id, "outside the photo folder"))
@@ -65,6 +70,11 @@ def move_to_trash(conn: psycopg.Connection, photo_ids: list[int]) -> MoveReport:
             report.skipped.append((photo_id, "already in trash folder"))
             continue
         shutil.move(source, target)
+        companion = Path(live_video_path) if live_video_path else None
+        if companion and not (companion.is_file() and _inside_photo_root(companion)):
+            companion = None
+        if companion:
+            shutil.move(companion, _companion_in_trash(photo_id, live_video_path))
         try:
             conn.execute(
                 "UPDATE photos SET trashed_at = now(), trash_path = %s WHERE id = %s",
@@ -73,6 +83,8 @@ def move_to_trash(conn: psycopg.Connection, photo_ids: list[int]) -> MoveReport:
             conn.commit()
         except Exception:
             shutil.move(target, source)  # keep the file where the database says it is
+            if companion:
+                shutil.move(_companion_in_trash(photo_id, live_video_path), companion)
             raise
         report.moved.append(photo_id)
     return report
@@ -81,11 +93,11 @@ def move_to_trash(conn: psycopg.Connection, photo_ids: list[int]) -> MoveReport:
 def restore(conn: psycopg.Connection, photo_ids: list[int]) -> MoveReport:
     """Put trashed photos back where they were. They are then marked 'keep'."""
     rows = conn.execute(
-        "SELECT id, file_path, trash_path FROM photos WHERE id = ANY(%s) AND trashed_at IS NOT NULL",
+        "SELECT id, file_path, trash_path, live_video_path FROM photos WHERE id = ANY(%s) AND trashed_at IS NOT NULL",
         (photo_ids,),
     ).fetchall()
     report = MoveReport()
-    for photo_id, file_path, trash_path in rows:
+    for photo_id, file_path, trash_path, live_video_path in rows:
         source, target = Path(trash_path), Path(file_path)
         if not source.is_file():
             report.skipped.append((photo_id, "file missing from trash"))
@@ -95,6 +107,10 @@ def restore(conn: psycopg.Connection, photo_ids: list[int]) -> MoveReport:
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(source, target)
+        if live_video_path:
+            companion = _companion_in_trash(photo_id, live_video_path)
+            if companion.is_file() and not Path(live_video_path).exists():
+                shutil.move(companion, live_video_path)
         conn.execute("UPDATE photos SET trashed_at = NULL, trash_path = NULL WHERE id = %s", (photo_id,))
         conn.execute(
             "INSERT INTO cleanup_decisions (photo_id, decision) VALUES (%s, 'keep')"
@@ -123,7 +139,7 @@ def expired(conn: psycopg.Connection, now: datetime | None = None) -> list[dict]
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=RETENTION_DAYS)
     with conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(
-            "SELECT id, file_path, trash_path FROM photos WHERE trashed_at < %s ORDER BY id", (cutoff,)
+            "SELECT id, file_path, trash_path, live_video_path FROM photos WHERE trashed_at < %s ORDER BY id", (cutoff,)
         ).fetchall()
 
 
@@ -133,7 +149,15 @@ def purge(conn: psycopg.Connection, rows: list[dict], thumb_dir: Path = THUMB_DI
         trashed = Path(row["trash_path"])
         if trashed.is_file() and trashed.resolve().is_relative_to(trash_dir().resolve()):
             trashed.unlink()
+        if row.get("live_video_path"):
+            _companion_in_trash(row["id"], row["live_video_path"]).unlink(missing_ok=True)
         (thumb_dir / f"{row['id']}.jpg").unlink(missing_ok=True)
+        # Remember the content, so the next export of the phone does not bring it back.
+        conn.execute(
+            "INSERT INTO purged_hashes (content_hash) SELECT content_hash FROM photos"
+            " WHERE id = %s AND trashed_at IS NOT NULL AND content_hash IS NOT NULL ON CONFLICT DO NOTHING",
+            (row["id"],),
+        )
         conn.execute("DELETE FROM photos WHERE id = %s AND trashed_at IS NOT NULL", (row["id"],))
     conn.commit()
     return len(rows)
