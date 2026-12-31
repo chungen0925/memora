@@ -2,6 +2,8 @@
 
 協助你管理龐大個人照片庫的 AI agent：用一句話找到照片、認得照片裡的人，並找出重複與相似的照片，建議可以清掉哪些。
 
+**從手機到影片的完整流程**：iPhone 整批匯出 → 依年月與類型分類進照片庫（內容雜湊去重）→ Claude 在預算內標籤、可中斷續跑 → 中文搜尋、人臉、讀字、智慧清理 → 依時間與 GPS 自動切出每一趟出遊 → 一句「幫我剪濟州島的 Vlog」就挑出清楚、不重複的照片剪成影片。詳見 [匯入 iPhone 照片庫](#匯入-iphone-照片庫)。
+
 
 用一句話找照片：「2025 年夏天拍的照片」「有夕陽的海邊照」「媽媽在海邊的照片」，或用英文問 "food photos taken in Japan"。
 
@@ -33,6 +35,8 @@ Agent 會先判斷問題在問什麼：時間、地點、照片裡的人走 SQL�
 | 旅遊日記 agent：大阪 → 只要晚上的 | 另一個 agent 透過 A2A 呼叫 Memora | 拿到 3 張大阪夜景，追問沿用同一個 context，再寫成遊記 |
 | 旅遊日記 agent：`--cleanup` | A2A 任務停在 input-required | 列出 4 張建議清理的照片，等使用者回答；回「不要」就完全不變 |
 | 有媽媽的照片 | 人物 → SQL | 只回傳有被標成「媽媽」的臉的照片；還沒有人叫這個名字時，會提醒到「人物」頁命名 |
+| 幫我剪京都的 Vlog，橫式的 | vlog → 找出遊 → 背景剪輯 | 找到「2023-11 京都」，連拍的兩張副本不用，剪好在回答裡直接播放 |
+| 旅遊日記 agent：京都 | A2A `trip_highlights` | 拿到京都的精選照片和剪好的 Vlog 網址，寫成遊記並附上連結 |
 
 <details open>
 <summary>截圖</summary>
@@ -63,11 +67,25 @@ flowchart LR
         V --> M
         M -->|查不到，最多一次| C
         M --> A["answer<br/>Claude 組合回答"]
+        C -->|vlog| VL["make_vlog<br/>找出遊 → 選片 → ffmpeg"]
     end
 
     S --> DB[("PostgreSQL + pgvector")]
     V --> DB
     V -.->|問題轉向量| E["multilingual-e5-small<br/>本機執行"]
+```
+
+從 iPhone 到 Vlog：
+
+```mermaid
+flowchart LR
+    P["iPhone<br/>影像擷取匯出"] --> O["organize<br/>年月 / 類型分類<br/>內容雜湊去重"]
+    O --> I["ingest<br/>新檔才進庫、搬家只改路徑<br/>Live Photo 一筆、影片抽封面"]
+    I --> TG["tagging<br/>預算上限、可中斷<br/>失敗重試、batch 半價"]
+    TG --> SR["搜尋 · 人臉 · 讀字 · 清理"]
+    SR --> TR["trips<br/>離家 50km、間隔 48h<br/>自動命名"]
+    TR --> VG["vlog<br/>不重複、不模糊、有人臉<br/>每天都有"]
+    VG --> A2A["A2A<br/>旅遊日記 agent"]
 ```
 
 匯入照片（`POST /api/ingest` 或命令列）：
@@ -92,7 +110,7 @@ flowchart LR
 |---|---|---|
 | 前端 | React 19 + Vite + TypeScript | [frontend/src](frontend/src) |
 | API | FastAPI，Router / Service / Repository 分層 | [routes.py](backend/app/routes.py)、[services.py](backend/app/services.py)、[repository.py](backend/app/repository.py) |
-| Agent | LangGraph，五個節點 | [agent.py](backend/app/agent.py)、[claude.py](backend/app/claude.py) |
+| Agent | LangGraph，六個節點（含剪 Vlog） | [agent.py](backend/app/agent.py)、[claude.py](backend/app/claude.py) |
 | LLM | Claude Haiku 5.5（`claude-haiku-5-5`） | 設定在 [config.py](backend/app/config.py) |
 | Embedding | `intfloat/multilingual-e5-small`，本機執行 | [embedding.py](backend/app/embedding.py) |
 | 資料庫 | PostgreSQL 17 + pgvector（HNSW 索引） | [001_photos.sql](backend/db/init/001_photos.sql)、[004_trash_and_indexes.sql](backend/db/init/004_trash_and_indexes.sql) |
@@ -102,6 +120,9 @@ flowchart LR
 | 照片文字 | Azure AI Document Intelligence `prebuilt-read`（未設定時用 Claude）、pg_trgm | [ocr.py](backend/app/ocr.py)、[005_photo_text.sql](backend/db/init/005_photo_text.sql) |
 | Agent 對 agent | A2A 協定 1.0（官方 `a2a-sdk`），JSON-RPC | [a2a_agent.py](backend/app/a2a_agent.py)、示範呼叫方 [travel_diary.py](backend/demo_agents/travel_diary.py) |
 | 資源回收區 | 確認後才移動、30 天內還原、到期才清掉 | [trash.py](backend/app/trash.py) |
+| 標籤佇列 | 狀態機 + 預算 + 用量紀錄，Message Batches | [tagging.py](backend/app/tagging.py)、[007_tagging.sql](backend/db/init/007_tagging.sql) |
+| 出遊 | 依時間與 GPS 分段（家的位置自動判斷）、可改名 / 合併 / 拆分 | [trips.py](backend/app/trips.py)、[008_trips.sql](backend/db/init/008_trips.sql) |
+| Vlog | 重用清理分組、清晰度、人臉選片；ffmpeg + Pillow 字卡；背景工作 | [vlog.py](backend/app/vlog.py)、[009_vlogs.sql](backend/db/init/009_vlogs.sql) |
 | 評估 | 固定題庫，算 precision / recall / 路線正確率 | [evaluate.py](backend/app/evaluate.py)、[questions.json](backend/eval/questions.json)、[results.md](backend/eval/results.md) |
 
 ## 技術決策
