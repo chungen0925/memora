@@ -25,6 +25,7 @@ class PhotoOut(BaseModel):
     taken_at: datetime | None
     place_name: str | None
     country_code: str | None = None
+    media_type: str = "photo"  # photo | screenshot | video | live_photo
     description: str | None = None
     people: list[str] = []  # names given to faces in this photo
     ocr_text: str | None = None  # text read from the photo (signs, menus, tickets)
@@ -64,6 +65,39 @@ class IngestResponse(BaseModel):
     embedded: int
     faces_found: int
     text_found: int = 0  # photos with readable text
+
+
+class TripOut(BaseModel):
+    id: int
+    name: str
+    started_at: datetime
+    ended_at: datetime
+    region: str | None
+    country_code: str | None
+    locked: bool  # renamed, merged or split by the user
+    photo_count: int
+    cover_id: int | None
+
+
+class TripDetail(BaseModel):
+    trip: TripOut
+    photos: list[PhotoOut]
+
+
+class TripsResponse(BaseModel):
+    trips: list[TripOut]
+
+
+class TripRename(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class TripMerge(BaseModel):
+    trip_ids: list[int] = Field(min_length=2, max_length=20)
+
+
+class TripSplit(BaseModel):
+    at: datetime  # photos from this time on become a new trip
 
 
 class TaggingProgress(BaseModel):

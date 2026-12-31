@@ -8,12 +8,15 @@ import psycopg
 
 from PIL import Image
 
-from app import cleanup, embedding, faces, ocr, repository, trash, vision
+from app import cleanup, embedding, faces, ocr, repository, trash, trips, vision
 from app.agent import build_graph
 from app.claude import ClaudeLlm
 from app.config import settings
 from app.ingest import THUMB_DIR, ingest_folder
 from app.schemas import (
+    TripDetail,
+    TripOut,
+    TripsResponse,
     ChatResponse,
     CleanupGroup,
     CleanupPhoto,
@@ -81,6 +84,7 @@ def ingest(conn: psycopg.Connection, client: anthropic.Anthropic, folder: str) -
     embedded = embedding.embed_pending(conn)
     scan = faces.scan_pending(conn)
     cleanup.measure_pending(conn)
+    trips.detect(conn)
     return IngestResponse(
         added=report.added,
         skipped=report.skipped,
@@ -223,3 +227,24 @@ def photo_text(conn: psycopg.Connection, photo_id: int) -> PhotoTextResponse | N
         return None
     engine, lines = repository.text_lines(conn, photo_id)
     return PhotoTextResponse(engine=engine, lines=[TextLineOut(**line) for line in lines])
+
+
+# --- trips ---------------------------------------------------------------------
+
+
+def list_trips(conn: psycopg.Connection) -> TripsResponse:
+    return TripsResponse(trips=[TripOut(**t) for t in trips.list_trips(conn)])
+
+
+def trip_detail(conn: psycopg.Connection, trip_id: int) -> TripDetail | None:
+    trip = trips.get_trip(conn, trip_id)
+    if trip is None:
+        return None
+    photos = repository.get_photos(conn, trips.trip_photo_ids(conn, trip_id))
+    return TripDetail(trip=TripOut(**trip), photos=[_photo_out(p) for p in photos])
+
+
+def detect_trips(conn: psycopg.Connection) -> TripsResponse:
+    conn.autocommit = True
+    trips.detect(conn)
+    return list_trips(conn)

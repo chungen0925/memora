@@ -10,6 +10,7 @@ import {
   GlobeIcon,
   ImageIcon,
   LayersIcon,
+  MapIcon,
   PeopleIcon,
   PersonIcon,
   PinIcon,
@@ -21,6 +22,7 @@ import {
 import { EXAMPLES, Lang, STRINGS, Strings } from "./i18n";
 import CleanupView from "./CleanupView";
 import PeopleView from "./PeopleView";
+import TripsView from "./TripsView";
 
 interface Turn {
   id: number;
@@ -29,7 +31,7 @@ interface Turn {
   error?: string;
 }
 
-type Tab = "search" | "people" | "cleanup";
+type Tab = "search" | "people" | "cleanup" | "trips";
 
 const ROUTE_ICON: Record<Route, () => React.JSX.Element> = {
   metadata: DatabaseIcon,
@@ -83,6 +85,11 @@ function Gallery({ photos, onOpen, t }: { photos: Photo[]; onOpen: (i: number) =
         <li key={photo.id} style={{ animationDelay: `${Math.min(i, 12) * 40}ms` }}>
           <button type="button" onClick={() => onOpen(i)} aria-label={photo.description ?? ""}>
             <img src={thumbUrl(photo.id)} alt={photo.description ?? ""} loading="lazy" />
+            {photo.media_type === "video" && (
+              <span className="play" aria-label={t.video}>
+                ▶
+              </span>
+            )}
             <span className="overlay">
               {photo.people.length > 0 && (
                 <span className="tags">
@@ -348,6 +355,10 @@ export default function App() {
             <PeopleIcon />
             {t.tabPeople}
           </button>
+          <button type="button" className={tab === "trips" ? "on" : ""} onClick={() => setTab("trips")}>
+            <MapIcon />
+            {t.tabTrips}
+          </button>
           <button type="button" className={tab === "cleanup" ? "on" : ""} onClick={() => setTab("cleanup")}>
             <CleanIcon />
             {t.tabCleanup}
@@ -367,6 +378,11 @@ export default function App() {
         <PeopleView t={t} onSearch={(name) => void submit(t.personQuery(name))} />
       ) : tab === "cleanup" ? (
         <CleanupView lang={lang} t={t} />
+      ) : tab === "trips" ? (
+        <TripsView
+          t={t}
+          renderPhotos={(photos) => <Gallery photos={photos} onOpen={(index) => setOpened({ photos, index })} t={t} />}
+        />
       ) : (
         <main className="search">
           {turns.length === 0 && (

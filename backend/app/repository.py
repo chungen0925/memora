@@ -13,7 +13,7 @@ PEOPLE_IN_PHOTO = (
     " WHERE f.photo_id = photos.id ORDER BY p.name) AS people"
 )
 PHOTO_COLUMNS = (
-    "id, file_path, taken_at, place_name, country_code, ai_description AS description, ocr_text, "
+    "id, file_path, taken_at, place_name, country_code, media_type, ai_description AS description, ocr_text, "
     + PEOPLE_IN_PHOTO
 )
 CANDIDATE_COLUMNS = "id, ai_description AS description, ai_tags AS tags, ocr_text, " + PEOPLE_IN_PHOTO

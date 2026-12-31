@@ -129,3 +129,10 @@ def test_tagging_progress():
     body = client.get("/api/tagging").json()
     assert set(body) == {"pending", "queued", "tagged", "failed", "skipped", "spent_usd"}
     assert all(isinstance(body[k], int) for k in ("pending", "queued", "tagged", "failed", "skipped"))
+
+
+def test_trips_list_and_unknown_trip():
+    assert "trips" in client.get("/api/trips").json()
+    assert client.get("/api/trips/999999").status_code == 404
+    assert client.patch("/api/trips/999999", json={"name": "x"}).status_code == 422
+    assert client.post("/api/trips/merge", json={"trip_ids": [1]}).status_code == 422

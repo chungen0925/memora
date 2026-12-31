@@ -198,6 +198,7 @@ docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < b
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/005_photo_text.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/006_ingest.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/007_tagging.sql
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/008_trips.sql
 (cd backend && uv run python -m app.ingest --backfill-hash)   # 補上舊照片的內容雜湊
 
 # 2. Claude API 登入
@@ -242,6 +243,7 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 | [test_ingest.py](backend/tests/test_ingest.py) | EXIF、南緯西經、HEIC、轉正方向、壞檔不中斷、重跑跳過、同內容換檔名只存一筆、搬位置保留標籤、中斷重跑只補新的、回收區與已清掉的照片不會回來、PNG 是截圖、Live Photo 一筆帶影片、影片讀時間地點並產生封面、開原檔的掃描跳過影片、縮圖資料夾不能跨資料庫 |
 | [test_organize.py](backend/tests/test_organize.py) | 依年月/類型分類、.AAE 跟著照片、預覽不動檔案、複製不搬移、匯出裡的重複與第二次執行都跳過、撞名時 Live Photo 一起改名、資料庫已有的照片連同影片跳過、CSV 報告 |
 | [test_tagging.py](backend/tests/test_tagging.py) | 只送照片與 Live Photo、失敗重試三次後放棄、預算不超過、中斷後保留已標的並記錄花費、沒收回的 batch 下次收回不重送、batch 依預算限制張數、進度統計（假 client） |
+| [test_trips.py](backend/tests/test_trips.py) | 濟州島 12/29–1/5 切成一趟並命名「2026-12 濟州島」、換城市不切、隔兩天以上或回家就切、太少不算、家看天數不看張數、重跑結果一樣、改名後重跑保留並補新照片、拆分與合併、設定的家優先 |
 | [test_vision.py](backend/tests/test_vision.py) | 標籤寫入、拒絕回應不寫入、已標籤不重送、批次模式（被截斷、失敗的請求不寫入）（假 client） |
 | [test_embedding.py](backend/tests/test_embedding.py) | 向量維度與正規化、中文問題找到對的描述 |
 | [test_agent.py](backend/tests/test_agent.py) | 三條路線、混合先篩選、放寬最多一次、萬用字元當一般文字、人物條件、放寬不丟人物、沒命名的人不放寬、追問帶上前幾輪的條件（假 Claude） |
@@ -259,6 +261,7 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 - 沒有 GPS 的照片無法用地點查到（例如截圖或某些相機），之後可以加手動標地點。
 - 沒有 EXIF 時間的截圖，資料庫裡的拍攝時間是空的（分類時會退回檔名、Spotlight、修改時間來決定放哪個月）。
 - 影片的標籤是看封面那一格產生的，不代表整段影片。
+- 出遊中間超過兩天沒拍照會被切成兩趟，住在家附近 50 公里內的小旅行不算出遊；都可以在出遊頁合併，或用 API 拆分。前端目前只做了改名，合併與拆分要用 API。
 - 地名是英文（`Kyoto`），由 Claude 把「京都」轉成英文再查。
 - `/ingest` 是同步執行，照片多時要等比較久；只在本機使用，也只綁定 127.0.0.1。
 - 目前的 demo 照片是 Wikimedia Commons 的公開照片，正式展示應換成自己的照片庫。
@@ -326,7 +329,18 @@ uv run python -m app.tagging --budget 5 --batch
 
 # 6. 其餘都在本機，不花錢
 uv run python -m app.ocr && uv run python -m app.embedding && uv run python -m app.faces && uv run python -m app.cleanup
+
+# 7. 切出每一趟出遊（前端「出遊」頁也可以按「重新偵測」）
+uv run python -m app.trips
 ```
+
+出遊切分（[trips.py](backend/app/trips.py)）：
+
+- 家 = 拍照天數最多的地點（約 25 公里的格子），也可以在 `.env` 設 `HOME_LATITUDE`、`HOME_LONGITUDE`。
+- 離家 50 公里以上的照片依時間串起來，中間隔超過 48 小時、或拍到一張在家的照片，就切成下一趟；同一趟裡換城市不切（東京→大阪還是一趟）。
+- 沒有 GPS 的照片（截圖等）拍在旅途中就併進去；少於 3 張不算一趟。
+- 自動命名：月份 + 主要地區，常見地名用中文（`2026-12 濟州島`、`2026-10 東京、大阪`）。
+- 可以重跑：改過名字、合併、拆分的出遊會鎖住，重跑不會動它，只會補進日期範圍內新匯入的照片。API：`GET /api/trips`、`GET /api/trips/{id}`、`PATCH`（改名）、`POST /api/trips/merge`、`POST /api/trips/{id}/split`、`POST /api/trips/detect`。
 
 標籤佇列（[tagging.py](backend/app/tagging.py)）：
 

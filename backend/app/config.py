@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     vision_input_usd_per_mtok: float = 0.10
     vision_output_usd_per_mtok: float = 0.50
     photo_root: Path = PROJECT_ROOT / "photos"  # /ingest only reads below here
+    # Where home is, for telling trips from everyday photos (app.trips).
+    # Optional: without it, home is where photos were taken on the most days.
+    home_latitude: float | None = None
+    home_longitude: float | None = None
     # Thumbnails are named by photo id, so each database needs its own folder.
     thumb_dir: Path = PROJECT_ROOT / "data" / "thumbs"
     # Azure AI Document Intelligence for reading text in photos. Optional: when

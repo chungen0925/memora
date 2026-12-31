@@ -6,6 +6,7 @@ export interface Photo {
   taken_at: string | null;
   place_name: string | null;
   country_code: string | null;
+  media_type?: "photo" | "screenshot" | "video" | "live_photo";
   description: string | null;
   people: string[];
   ocr_text?: string | null;
@@ -160,3 +161,30 @@ export interface Trash {
 export const getTrash = () => request<Trash>("/api/trash");
 export const moveToTrash = (photo_ids: number[]) => post<Trash>("/api/trash", { photo_ids, confirm: true });
 export const restoreFromTrash = (photo_ids: number[]) => post<Trash>("/api/trash/restore", { photo_ids });
+
+export interface Trip {
+  id: number;
+  name: string;
+  started_at: string;
+  ended_at: string;
+  region: string | null;
+  country_code: string | null;
+  locked: boolean;
+  photo_count: number;
+  cover_id: number | null;
+}
+
+export interface TripDetail {
+  trip: Trip;
+  photos: Photo[];
+}
+
+export const getTrips = () => request<{ trips: Trip[] }>("/api/trips");
+export const detectTrips = () => post<{ trips: Trip[] }>("/api/trips/detect", {});
+export const getTrip = (id: number) => request<TripDetail>(`/api/trips/${id}`);
+export const renameTrip = (id: number, name: string) =>
+  request<TripDetail>(`/api/trips/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });

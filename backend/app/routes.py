@@ -8,7 +8,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
-from app import repository, services, tagging
+from app import repository, services, tagging, trips
 from app.db import connect
 from app.ingest import THUMB_DIR
 from app.schemas import (
@@ -24,6 +24,11 @@ from app.schemas import (
     PhotoIdsRequest,
     PhotoTextResponse,
     TaggingProgress,
+    TripDetail,
+    TripMerge,
+    TripRename,
+    TripSplit,
+    TripsResponse,
     TrashRequest,
     TrashResponse,
 )
@@ -159,3 +164,46 @@ def trash_move(body: TrashRequest, conn: psycopg.Connection = Depends(get_conn))
 @router.post("/trash/restore", response_model=TrashResponse)
 def trash_restore(body: PhotoIdsRequest, conn: psycopg.Connection = Depends(get_conn)) -> TrashResponse:
     return services.trash_restore(conn, body.photo_ids)
+
+
+@router.get("/trips", response_model=TripsResponse)
+def list_trips(conn: psycopg.Connection = Depends(get_conn)) -> TripsResponse:
+    return services.list_trips(conn)
+
+
+@router.post("/trips/detect", response_model=TripsResponse)
+def detect_trips(conn: psycopg.Connection = Depends(get_conn)) -> TripsResponse:
+    return services.detect_trips(conn)
+
+
+@router.get("/trips/{trip_id}", response_model=TripDetail)
+def trip_detail(trip_id: int, conn: psycopg.Connection = Depends(get_conn)) -> TripDetail:
+    detail = services.trip_detail(conn, trip_id)
+    if detail is None:
+        raise HTTPException(404, "trip not found")
+    return detail
+
+
+def _trip_edit(conn: psycopg.Connection, action) -> TripDetail:
+    conn.autocommit = True
+    try:
+        trip_id = action()
+    except trips.TripError as error:
+        raise HTTPException(422, str(error))
+    return services.trip_detail(conn, trip_id)
+
+
+@router.patch("/trips/{trip_id}", response_model=TripDetail)
+def rename_trip(trip_id: int, body: TripRename, conn: psycopg.Connection = Depends(get_conn)) -> TripDetail:
+    return _trip_edit(conn, lambda: trips.rename(conn, trip_id, body.name) or trip_id)
+
+
+@router.post("/trips/merge", response_model=TripDetail)
+def merge_trips(body: TripMerge, conn: psycopg.Connection = Depends(get_conn)) -> TripDetail:
+    return _trip_edit(conn, lambda: trips.merge(conn, body.trip_ids))
+
+
+@router.post("/trips/{trip_id}/split", response_model=TripDetail)
+def split_trip(trip_id: int, body: TripSplit, conn: psycopg.Connection = Depends(get_conn)) -> TripDetail:
+    """Returns the new, later trip."""
+    return _trip_edit(conn, lambda: trips.split(conn, trip_id, body.at.replace(tzinfo=None)))

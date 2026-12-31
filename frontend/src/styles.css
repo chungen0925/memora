@@ -746,3 +746,28 @@ button.danger-solid {
   .details { padding-top: 18px; }
   .hero { padding-top: 40px; }
 }
+
+/* trips */
+.trips .people-head .ghost { margin-top: 12px; }
+.trip-grid {
+  list-style: none; margin: 24px 0 0; padding: 0;
+  display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+.trip-grid button {
+  width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 0 0 12px; text-align: left;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  overflow: hidden; cursor: pointer; transition: transform 0.15s, box-shadow 0.15s;
+}
+.trip-grid button:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+.trip-grid img, .trip-grid .no-cover { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--line); display: block; }
+.trip-grid strong, .trip-grid span:not(.no-cover) { padding: 0 12px; }
+.trip-grid span:not(.no-cover) { font-size: 0.8rem; color: var(--muted); }
+.back { margin: 24px 0 8px; background: none; border: none; color: var(--muted); cursor: pointer; padding: 0; }
+.trip-title { display: flex; gap: 8px; margin: 8px 0 4px; }
+.trip-title input { flex: 1; font-size: 1.6rem; font-weight: 700; border: 1px solid transparent; border-radius: 8px; padding: 4px 8px; background: transparent; }
+.trip-title input:hover, .trip-title input:focus { border-color: var(--line); }
+.gallery li button { position: relative; }
+.gallery .play {
+  position: absolute; top: 8px; left: 8px; width: 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 0.75rem; color: #fff; background: rgba(0, 0, 0, 0.55);
+}

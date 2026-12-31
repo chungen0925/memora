@@ -34,6 +34,13 @@ export const PeopleIcon = () => (
   </Icon>
 );
 
+export const MapIcon = () => (
+  <Icon>
+    <path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5L9 4Z" />
+    <path d="M9 4v13.5M15 6.5V20" />
+  </Icon>
+);
+
 export const SendIcon = () => (
   <Icon>
     <path d="M5 12h14M13 6l6 6-6 6" />
