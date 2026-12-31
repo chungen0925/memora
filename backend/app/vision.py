@@ -4,6 +4,7 @@ Only the EXIF-free thumbnails from ingestion are sent, never the originals.
 
 Usage: uv run python -m app.vision --limit 5
        uv run python -m app.vision --batch     # Message Batches API: half the price, done within an hour
+For thousands of photos use app.tagging: a budget, retries, progress.
 """
 
 import argparse
@@ -37,6 +38,11 @@ description：一句話描述畫面，30 字以內。
 「夜市」「夜景」「夜晚」只用在天色明顯是晚上的照片；白天的攤位請用「祭典攤位」「市集」「小吃攤」。"""
 
 
+def cost_usd(input_tokens: int, output_tokens: int, batch: bool = False) -> float:
+    cost = (input_tokens * settings.vision_input_usd_per_mtok + output_tokens * settings.vision_output_usd_per_mtok) / 1e6
+    return cost / 2 if batch else cost
+
+
 class PhotoLabel(BaseModel):
     tags: list[str] = Field(description="5-12 short Traditional Chinese tags")
     description: str = Field(description="One Traditional Chinese sentence")
@@ -54,6 +60,12 @@ class LabelResult:
 @dataclass
 class Report:
     results: list[LabelResult] = field(default_factory=list)
+    batch: bool = False          # Message Batches: half the token price
+    stopped: str | None = None   # why the run ended early, e.g. the budget
+
+    @property
+    def cost_usd(self) -> float:
+        return cost_usd(self.input_tokens, self.output_tokens, self.batch)
 
     @property
     def input_tokens(self) -> int:
@@ -72,10 +84,11 @@ def _content(thumb: Path) -> list[dict]:
     ]
 
 
-def _save(conn: psycopg.Connection, photo_id: int, label: PhotoLabel) -> None:
+def save_label(conn: psycopg.Connection, photo_id: int, label: PhotoLabel) -> None:
     conn.execute(
         # A new description makes the old vector stale.
-        "UPDATE photos SET ai_tags = %s, ai_description = %s, embedding = NULL WHERE id = %s",
+        "UPDATE photos SET ai_tags = %s, ai_description = %s, embedding = NULL,"
+        " tag_status = 'tagged', tag_error = NULL, tag_batch_id = NULL WHERE id = %s",
         (" ".join(t.strip() for t in label.tags), label.description.strip(), photo_id),
     )
     conn.commit()
@@ -94,6 +107,11 @@ def label_image(client: anthropic.Anthropic, thumb: Path, photo_id: int) -> Labe
     except pydantic.ValidationError as error:  # reply cut off mid-JSON
         result.error = f"invalid output: {error.error_count()} errors"
         return result
+    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
+        raise  # every photo would fail the same way: stop the run
+    except anthropic.APIStatusError as error:  # this photo failed; the next may not
+        result.error = f"API error {error.status_code}"
+        return result
     result.input_tokens = response.usage.input_tokens
     result.output_tokens = response.usage.output_tokens
     if response.stop_reason != "end_turn" or response.parsed_output is None:
@@ -103,87 +121,53 @@ def label_image(client: anthropic.Anthropic, thumb: Path, photo_id: int) -> Labe
     return result
 
 
-def label_pending(
-    conn: psycopg.Connection,
-    client: anthropic.Anthropic,
-    limit: int | None = None,
-    thumb_dir: Path = THUMB_DIR,
-) -> Report:
-    pending = conn.execute(
-        "SELECT id FROM photos WHERE ai_description IS NULL ORDER BY id LIMIT %s", (limit,)
-    ).fetchall()
-    report = Report()
-    for (photo_id,) in pending:
-        thumb = thumb_dir / f"{photo_id}.jpg"
-        if not thumb.exists():
-            report.results.append(LabelResult(photo_id, error="thumbnail missing"))
-            continue
-        result = label_image(client, thumb, photo_id)
-        report.results.append(result)
-        if result.label:
-            _save(conn, photo_id, result.label)
-    return report
+def batch_request(thumb: Path, photo_id: int) -> Request:
+    return Request(
+        custom_id=f"photo-{photo_id}",
+        params=MessageCreateParamsNonStreaming(
+            model=settings.vision_model,
+            max_tokens=4000,
+            output_config={"effort": "low", "format": {"type": "json_schema", "schema": transform_schema(PhotoLabel)}},
+            messages=[{"role": "user", "content": _content(thumb)}],
+        ),
+    )
 
 
-def label_pending_batch(
-    conn: psycopg.Connection,
-    client: anthropic.Anthropic,
-    limit: int | None = None,
-    thumb_dir: Path = THUMB_DIR,
-    poll_seconds: float = 30,
-    sleep: Callable[[float], None] = time.sleep,
-) -> Report:
-    """Label every pending photo in one Message Batch: half the token price.
+def batch_result(item) -> LabelResult:
+    """One entry of client.messages.batches.results() as a LabelResult."""
+    result = LabelResult(int(item.custom_id.removeprefix("photo-")))
+    if item.result.type != "succeeded":
+        result.error = f"batch request {item.result.type}"
+        return result
+    message = item.result.message
+    result.input_tokens, result.output_tokens = message.usage.input_tokens, message.usage.output_tokens
+    text = "".join(b.text for b in message.content if b.type == "text")
+    if message.stop_reason != "end_turn":
+        result.error = f"no usable output: {message.stop_reason}"
+        return result
+    try:
+        result.label = PhotoLabel.model_validate_json(text)
+    except pydantic.ValidationError as error:
+        result.error = f"invalid output: {error.error_count()} errors"
+    return result
 
-    Worth it when importing hundreds of photos; most batches finish within
-    minutes and always within 24 hours. Same prompt and output as label_image.
-    """
-    pending = conn.execute(
-        "SELECT id FROM photos WHERE ai_description IS NULL ORDER BY id LIMIT %s", (limit,)
-    ).fetchall()
-    report = Report()
-    requests = []
-    for (photo_id,) in pending:
-        thumb = thumb_dir / f"{photo_id}.jpg"
-        if not thumb.exists():
-            report.results.append(LabelResult(photo_id, error="thumbnail missing"))
-            continue
-        requests.append(Request(
-            custom_id=f"photo-{photo_id}",
-            params=MessageCreateParamsNonStreaming(
-                model=settings.vision_model,
-                max_tokens=4000,
-                output_config={"effort": "low", "format": {"type": "json_schema", "schema": transform_schema(PhotoLabel)}},
-                messages=[{"role": "user", "content": _content(thumb)}],
-            ),
-        ))
-    if not requests:
-        return report
 
-    batch = client.messages.batches.create(requests=requests)
-    while batch.processing_status != "ended":
-        sleep(poll_seconds)
-        batch = client.messages.batches.retrieve(batch.id)
+def label_pending(conn: psycopg.Connection, client: anthropic.Anthropic, limit: int | None = None,
+                  thumb_dir: Path = THUMB_DIR, budget_usd: float | None = None) -> Report:
+    """Label pending photos one request at a time (see app.tagging)."""
+    from app import tagging
 
-    for item in client.messages.batches.results(batch.id):
-        result = LabelResult(int(item.custom_id.removeprefix("photo-")))
-        report.results.append(result)
-        if item.result.type != "succeeded":
-            result.error = f"batch request {item.result.type}"
-            continue
-        message = item.result.message
-        result.input_tokens, result.output_tokens = message.usage.input_tokens, message.usage.output_tokens
-        text = "".join(b.text for b in message.content if b.type == "text")
-        if message.stop_reason != "end_turn":
-            result.error = f"no usable output: {message.stop_reason}"
-            continue
-        try:
-            result.label = PhotoLabel.model_validate_json(text)
-        except pydantic.ValidationError as error:
-            result.error = f"invalid output: {error.error_count()} errors"
-            continue
-        _save(conn, result.photo_id, result.label)
-    return report
+    return tagging.run(conn, client, limit=limit, thumb_dir=thumb_dir, budget_usd=budget_usd)
+
+
+def label_pending_batch(conn: psycopg.Connection, client: anthropic.Anthropic, limit: int | None = None,
+                        thumb_dir: Path = THUMB_DIR, poll_seconds: float = 30,
+                        sleep: Callable[[float], None] = time.sleep, budget_usd: float | None = None) -> Report:
+    """Label pending photos in one Message Batch at half the price (see app.tagging)."""
+    from app import tagging
+
+    return tagging.run_batch(conn, client, limit=limit, thumb_dir=thumb_dir, budget_usd=budget_usd,
+                             poll_seconds=poll_seconds, sleep=sleep)
 
 
 def main() -> None:
@@ -210,7 +194,7 @@ def main() -> None:
             print(f"#{r.photo_id}  FAILED: {r.error}")
     done = sum(1 for r in report.results if r.label)
     print(f"\nlabelled {done}/{len(report.results)} with {settings.vision_model}; "
-          f"tokens in {report.input_tokens}, out {report.output_tokens}")
+          f"tokens in {report.input_tokens}, out {report.output_tokens}, about US${report.cost_usd:.4f}")
 
 
 if __name__ == "__main__":

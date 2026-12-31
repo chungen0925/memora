@@ -8,7 +8,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
-from app import repository, services
+from app import repository, services, tagging
 from app.db import connect
 from app.ingest import THUMB_DIR
 from app.schemas import (
@@ -23,6 +23,7 @@ from app.schemas import (
     PeopleResponse,
     PhotoIdsRequest,
     PhotoTextResponse,
+    TaggingProgress,
     TrashRequest,
     TrashResponse,
 )
@@ -55,6 +56,11 @@ def chat(
         raise HTTPException(503, "Claude API 暫時忙碌，請稍後再試 / Claude API is busy, please try again")
     except (anthropic.APIConnectionError, anthropic.APIStatusError, RuntimeError):
         raise HTTPException(502, "Claude API 暫時無法回應，請稍後再試 / Claude API is not responding, please try again")
+
+
+@router.get("/tagging", response_model=TaggingProgress)
+def tagging_progress(conn: psycopg.Connection = Depends(get_conn)) -> TaggingProgress:
+    return TaggingProgress(**tagging.progress(conn))
 
 
 @router.get("/photos/{photo_id}/thumb")

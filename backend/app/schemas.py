@@ -66,6 +66,15 @@ class IngestResponse(BaseModel):
     text_found: int = 0  # photos with readable text
 
 
+class TaggingProgress(BaseModel):
+    pending: int
+    queued: int
+    tagged: int
+    failed: int
+    skipped: int  # screenshots and videos, not labelled on purpose
+    spent_usd: float
+
+
 class Person(BaseModel):
     id: int
     name: str

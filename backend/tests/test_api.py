@@ -123,3 +123,9 @@ def test_chat_history_is_limited():
 
 def test_photo_text_endpoint():
     assert client.get("/api/photos/999999999/text").status_code == 404
+
+
+def test_tagging_progress():
+    body = client.get("/api/tagging").json()
+    assert set(body) == {"pending", "queued", "tagged", "failed", "skipped", "spent_usd"}
+    assert all(isinstance(body[k], int) for k in ("pending", "queued", "tagged", "failed", "skipped"))

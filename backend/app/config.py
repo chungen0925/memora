@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     # environment), read by the SDK itself, so they are not settings here.
     vision_model: str = "claude-haiku-5-5"
     agent_model: str = "claude-haiku-5-5"
+    # Price of vision_model per million tokens (Claude Haiku 5.5, prompts up to
+    # 100K tokens); Message Batches cost half. Used for --budget and reports.
+    vision_input_usd_per_mtok: float = 0.10
+    vision_output_usd_per_mtok: float = 0.50
     photo_root: Path = PROJECT_ROOT / "photos"  # /ingest only reads below here
     # Thumbnails are named by photo id, so each database needs its own folder.
     thumb_dir: Path = PROJECT_ROOT / "data" / "thumbs"

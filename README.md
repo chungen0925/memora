@@ -197,6 +197,7 @@ docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < b
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/004_trash_and_indexes.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/005_photo_text.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/006_ingest.sql
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/007_tagging.sql
 (cd backend && uv run python -m app.ingest --backfill-hash)   # 補上舊照片的內容雜湊
 
 # 2. Claude API 登入
@@ -240,6 +241,7 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 |---|---|
 | [test_ingest.py](backend/tests/test_ingest.py) | EXIF、南緯西經、HEIC、轉正方向、壞檔不中斷、重跑跳過、同內容換檔名只存一筆、搬位置保留標籤、中斷重跑只補新的、回收區與已清掉的照片不會回來、PNG 是截圖、Live Photo 一筆帶影片、影片讀時間地點並產生封面、開原檔的掃描跳過影片、縮圖資料夾不能跨資料庫 |
 | [test_organize.py](backend/tests/test_organize.py) | 依年月/類型分類、.AAE 跟著照片、預覽不動檔案、複製不搬移、匯出裡的重複與第二次執行都跳過、撞名時 Live Photo 一起改名、資料庫已有的照片連同影片跳過、CSV 報告 |
+| [test_tagging.py](backend/tests/test_tagging.py) | 只送照片與 Live Photo、失敗重試三次後放棄、預算不超過、中斷後保留已標的並記錄花費、沒收回的 batch 下次收回不重送、batch 依預算限制張數、進度統計（假 client） |
 | [test_vision.py](backend/tests/test_vision.py) | 標籤寫入、拒絕回應不寫入、已標籤不重送、批次模式（被截斷、失敗的請求不寫入）（假 client） |
 | [test_embedding.py](backend/tests/test_embedding.py) | 向量維度與正規化、中文問題找到對的描述 |
 | [test_agent.py](backend/tests/test_agent.py) | 三條路線、混合先篩選、放寬最多一次、萬用字元當一般文字、人物條件、放寬不丟人物、沒命名的人不放寬、追問帶上前幾輪的條件（假 Claude） |
@@ -315,9 +317,24 @@ cd backend
 uv run python -m app.organize ~/Pictures/iPhone匯出 ~/Pictures/照片庫
 uv run python -m app.organize ~/Pictures/iPhone匯出 ~/Pictures/照片庫 --apply
 
-# 4. 匯入，之後照「啟動」第 3 步跑 vision、ocr、embedding、faces、cleanup
+# 4. 匯入
 uv run python -m app.ingest ~/Pictures/照片庫
+
+# 5. Claude 標籤：有預算上限、可中斷續跑；幾千張建議用 --batch（半價）
+uv run python -m app.tagging --status
+uv run python -m app.tagging --budget 5 --batch
+
+# 6. 其餘都在本機，不花錢
+uv run python -m app.ocr && uv run python -m app.embedding && uv run python -m app.faces && uv run python -m app.cleanup
 ```
+
+標籤佇列（[tagging.py](backend/app/tagging.py)）：
+
+- 只標一般照片和 Live Photo；截圖靠讀到的文字搜尋（文字也會進向量），影片不標，兩者都不花錢。
+- 每張標完立刻存，Ctrl-C 只會損失正在送的那一張；已送出的 batch 下次執行會先收回結果，不會重送、不會重複付費。
+- 失敗的照片下次執行會重試，最多 3 次，之後標成 failed（`--retry-failed` 重新排入）。
+- `--budget` 在下一張可能超過預算前就停；每次執行的 token 和花費記在 `tag_usage`，`GET /api/tagging` 看進度與累計花費。
+- 價格設定在 [config.py](backend/app/config.py)（Haiku 5.5：每百萬 token 輸入 US$0.10、輸出 US$0.50，batch 半價）。
 
 - 分類結果：`照片庫/2026/2026-12/Photos`、`Screenshots`、`Videos`、`LivePhotos`、`Other`。
 - 判斷是不是同一張照片看內容（SHA-256），不看檔名：換了名字的同一張只存一份；之前清掉的照片，下次匯出也不會回來；在照片庫裡搬了檔案，重跑 ingest 只會更新路徑，標籤、人臉、文字都保留。

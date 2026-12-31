@@ -14,7 +14,8 @@ def conn():
     connection = connect()
     # label_pending commits, so point "photos" at a temp copy that disappears
     # with this connection instead of touching real rows.
-    connection.execute("CREATE TEMP TABLE photos (LIKE public.photos INCLUDING ALL)")
+    for table in ("photos", "tag_usage"):
+        connection.execute(f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING ALL)")
     yield connection
     connection.rollback()
     connection.close()

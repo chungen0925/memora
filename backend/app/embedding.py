@@ -45,12 +45,14 @@ def embed_query(question: str) -> np.ndarray:
 
 def embed_pending(conn: psycopg.Connection) -> int:
     rows = conn.execute(
-        "SELECT id, ai_description, ai_tags, ocr_text FROM photos"
-        " WHERE ai_description IS NOT NULL AND embedding IS NULL ORDER BY id"
+        "SELECT id, ai_description, ai_tags, ocr_text FROM photos WHERE embedding IS NULL"
+        # Screenshots are not labelled (app.tagging): their text is what describes them.
+        " AND (ai_description IS NOT NULL OR (media_type = 'screenshot' AND ocr_text IS NOT NULL))"
+        " ORDER BY id"
     ).fetchall()
     if not rows:
         return 0
-    vectors = embed_passages([photo_text(desc, tags, text) for _, desc, tags, text in rows])
+    vectors = embed_passages([photo_text(desc or "螢幕截圖", tags, text) for _, desc, tags, text in rows])
     with conn.transaction():
         for (photo_id, *_), vector in zip(rows, vectors):
             conn.execute("UPDATE photos SET embedding = %s WHERE id = %s", (vector, photo_id))
