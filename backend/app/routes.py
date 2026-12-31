@@ -2,13 +2,15 @@
 
 from collections.abc import Iterator
 from functools import lru_cache
+from pathlib import Path
 
 import anthropic
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
-from app import repository, services, tagging, trips
+from app import repository, services, tagging, trips, vlog
+from app.config import settings
 from app.db import connect
 from app.ingest import THUMB_DIR
 from app.schemas import (
@@ -29,6 +31,9 @@ from app.schemas import (
     TripRename,
     TripSplit,
     TripsResponse,
+    VlogOut,
+    VlogRequest,
+    VlogsResponse,
     TrashRequest,
     TrashResponse,
 )
@@ -207,3 +212,36 @@ def merge_trips(body: TripMerge, conn: psycopg.Connection = Depends(get_conn)) -
 def split_trip(trip_id: int, body: TripSplit, conn: psycopg.Connection = Depends(get_conn)) -> TripDetail:
     """Returns the new, later trip."""
     return _trip_edit(conn, lambda: trips.split(conn, trip_id, body.at.replace(tzinfo=None)))
+
+
+@router.get("/trips/{trip_id}/vlogs", response_model=VlogsResponse)
+def trip_vlogs(trip_id: int, conn: psycopg.Connection = Depends(get_conn)) -> VlogsResponse:
+    return services.trip_vlogs(conn, trip_id)
+
+
+@router.post("/trips/{trip_id}/vlogs", response_model=VlogOut, status_code=202)
+def start_vlog(trip_id: int, body: VlogRequest, conn: psycopg.Connection = Depends(get_conn)) -> VlogOut:
+    """Starts rendering in the background; poll GET /api/vlogs/{id}."""
+    try:
+        return services.start_vlog(conn, trip_id, **body.model_dump())
+    except vlog.VlogError as error:
+        raise HTTPException(422, str(error))
+
+
+@router.get("/vlogs/{vlog_id}", response_model=VlogOut)
+def get_vlog(vlog_id: int, conn: psycopg.Connection = Depends(get_conn)) -> VlogOut:
+    row = vlog.get_vlog(conn, vlog_id)
+    if row is None:
+        raise HTTPException(404, "vlog not found")
+    return services.vlog_out(row)
+
+
+@router.get("/vlogs/{vlog_id}/video")
+def vlog_video(vlog_id: int, conn: psycopg.Connection = Depends(get_conn)) -> FileResponse:
+    row = vlog.get_vlog(conn, vlog_id)
+    if row is None or row["status"] != "done" or not row["output_path"]:
+        raise HTTPException(404, "video not ready")
+    path = Path(row["output_path"])
+    if not path.is_file() or not path.resolve().is_relative_to(settings.vlog_dir.resolve()):
+        raise HTTPException(404, "video not found")
+    return FileResponse(path, media_type="video/mp4", filename=f"vlog-{vlog_id}.mp4")

@@ -100,6 +100,33 @@ class TripSplit(BaseModel):
     at: datetime  # photos from this time on become a new trip
 
 
+class VlogRequest(BaseModel):
+    orientation: Literal["vertical", "horizontal"] = "vertical"
+    title: str | None = Field(default=None, max_length=40)
+    music: str | None = Field(default=None, max_length=200)  # a file name from GET /api/music
+    max_clips: int = Field(default=40, ge=5, le=120)
+
+
+class VlogOut(BaseModel):
+    id: int
+    trip_id: int | None
+    status: Literal["queued", "running", "done", "failed"]
+    orientation: str
+    title: str | None
+    music: str | None
+    clip_count: int
+    duration_seconds: float | None
+    error: str | None
+    created_at: datetime
+    finished_at: datetime | None
+    video_url: str | None
+
+
+class VlogsResponse(BaseModel):
+    vlogs: list[VlogOut]
+    music: list[str]  # files in the music folder
+
+
 class TaggingProgress(BaseModel):
     pending: int
     queued: int

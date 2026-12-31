@@ -136,3 +136,11 @@ def test_trips_list_and_unknown_trip():
     assert client.get("/api/trips/999999").status_code == 404
     assert client.patch("/api/trips/999999", json={"name": "x"}).status_code == 422
     assert client.post("/api/trips/merge", json={"trip_ids": [1]}).status_code == 422
+
+
+def test_vlog_api_rejects_unknown_trips_and_music():
+    assert client.post("/api/trips/999999/vlogs", json={}).status_code == 422
+    assert client.post("/api/trips/999999/vlogs", json={"orientation": "square"}).status_code == 422
+    assert client.post("/api/trips/1/vlogs", json={"music": "../../.env"}).status_code == 422
+    assert client.get("/api/vlogs/999999").status_code == 404
+    assert client.get("/api/vlogs/999999/video").status_code == 404

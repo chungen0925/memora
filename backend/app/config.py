@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     home_longitude: float | None = None
     # Thumbnails are named by photo id, so each database needs its own folder.
     thumb_dir: Path = PROJECT_ROOT / "data" / "thumbs"
+    vlog_dir: Path = PROJECT_ROOT / "data" / "vlogs"   # finished videos, named <database>-<id>.mp4
+    music_dir: Path = PROJECT_ROOT / "data" / "music"  # background music the app may use
     # Azure AI Document Intelligence for reading text in photos. Optional: when
     # unset, Claude reads the text instead (see app/ocr.py).
     azure_docintel_endpoint: str | None = None
@@ -36,7 +38,7 @@ class Settings(BaseSettings):
     # Where other agents reach this backend; goes into the A2A agent card.
     public_url: str = "http://127.0.0.1:8010"
 
-    @field_validator("photo_root", "thumb_dir")
+    @field_validator("photo_root", "thumb_dir", "vlog_dir", "music_dir")
     @classmethod
     def _expand_home(cls, value: Path) -> Path:
         value = value.expanduser()  # PHOTO_ROOT=~/Pictures/照片庫 in .env

@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { detectTrips, getTrip, getTrips, Photo, renameTrip, thumbUrl, Trip, TripDetail } from "./api";
 import type { Strings } from "./i18n";
+import VlogPanel from "./VlogPanel";
 
 function dateRange(trip: Trip): string {
   const from = trip.started_at.slice(0, 10);
@@ -63,6 +64,7 @@ function Detail({
           <p className="muted">
             {dateRange(detail.trip)} · {t.photos(detail.trip.photo_count)}
           </p>
+          <VlogPanel tripId={id} t={t} />
           {renderPhotos(detail.photos)}
         </>
       )}

@@ -199,6 +199,7 @@ docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < b
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/006_ingest.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/007_tagging.sql
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/008_trips.sql
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/db/init/009_vlogs.sql
 (cd backend && uv run python -m app.ingest --backfill-hash)   # 補上舊照片的內容雜湊
 
 # 2. Claude API 登入
@@ -244,6 +245,7 @@ uv run python -m app.evaluate   # 搜尋品質評估，寫到 eval/results.md（
 | [test_organize.py](backend/tests/test_organize.py) | 依年月/類型分類、.AAE 跟著照片、預覽不動檔案、複製不搬移、匯出裡的重複與第二次執行都跳過、撞名時 Live Photo 一起改名、資料庫已有的照片連同影片跳過、CSV 報告 |
 | [test_tagging.py](backend/tests/test_tagging.py) | 只送照片與 Live Photo、失敗重試三次後放棄、預算不超過、中斷後保留已標的並記錄花費、沒收回的 batch 下次收回不重送、batch 依預算限制張數、進度統計（假 client） |
 | [test_trips.py](backend/tests/test_trips.py) | 濟州島 12/29–1/5 切成一趟並命名「2026-12 濟州島」、換城市不切、隔兩天以上或回家就切、太少不算、家看天數不看張數、重跑結果一樣、改名後重跑保留並補新照片、拆分與合併、設定的家優先 |
+| [test_vlog.py](backend/tests/test_vlog.py) | 排除截圖與已同意清理、連拍只留最清晰、模糊照相對整趟排除、每天都有且有人臉優先、影片最多三分之一、實際出片（直式尺寸、HEIC 轉正、沒有聲音的影片、背景音樂循環後裁切）、中文字卡、工作紀錄、沒照片的出遊回報原因、音樂只能用 music 資料夾裡的檔案 |
 | [test_vision.py](backend/tests/test_vision.py) | 標籤寫入、拒絕回應不寫入、已標籤不重送、批次模式（被截斷、失敗的請求不寫入）（假 client） |
 | [test_embedding.py](backend/tests/test_embedding.py) | 向量維度與正規化、中文問題找到對的描述 |
 | [test_agent.py](backend/tests/test_agent.py) | 三條路線、混合先篩選、放寬最多一次、萬用字元當一般文字、人物條件、放寬不丟人物、沒命名的人不放寬、追問帶上前幾輪的條件（假 Claude） |
@@ -332,7 +334,21 @@ uv run python -m app.ocr && uv run python -m app.embedding && uv run python -m a
 
 # 7. 切出每一趟出遊（前端「出遊」頁也可以按「重新偵測」）
 uv run python -m app.trips
+
+# 8. 剪 Vlog（前端出遊頁也有按鈕）；背景音樂放 data/music/ 給前端選
+uv run python -m app.vlog --trip 3 --dry-run                 # 先看會用哪些照片
+uv run python -m app.vlog --trip 3 --music ~/Music/song.mp3  # 輸出到 data/vlogs/
 ```
+
+Vlog（[vlog.py](backend/app/vlog.py)）選片用的是 Memora 已經量好的資料，這是跟一般剪輯腳本的差別：
+
+1. 排除截圖、已同意清理的照片。
+2. 重複和連拍（清理功能的分組）每組只留一張：Claude 看過的組用 Claude 挑的，沒看過的用最清晰、最大的。
+3. 排除模糊照：清晰度低於這趟中位數的 35%。
+4. 分數 = 清晰度（相對這趟的中位數，最多算到 1.5 倍）+ 有人臉加分。
+5. 把整趟時間軸切成 N 等份，每份挑最高分，所以每一天都會出現；影片最多佔三分之一。
+
+接著用 ffmpeg 出片：片頭字卡（用 Pillow 畫，中文不需要 ffmpeg 的 drawtext）、照片每張 2 秒、影片取 4 秒、可加背景音樂並在結尾淡出。API 在背景剪（一次一支），前端每 2 秒查一次進度，剪好可以直接播放或下載。
 
 出遊切分（[trips.py](backend/app/trips.py)）：
 

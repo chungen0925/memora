@@ -8,7 +8,7 @@ import psycopg
 
 from PIL import Image
 
-from app import cleanup, embedding, faces, ocr, repository, trash, trips, vision
+from app import cleanup, embedding, faces, ocr, repository, trash, trips, vision, vlog
 from app.agent import build_graph
 from app.claude import ClaudeLlm
 from app.config import settings
@@ -17,6 +17,8 @@ from app.schemas import (
     TripDetail,
     TripOut,
     TripsResponse,
+    VlogOut,
+    VlogsResponse,
     ChatResponse,
     CleanupGroup,
     CleanupPhoto,
@@ -248,3 +250,25 @@ def detect_trips(conn: psycopg.Connection) -> TripsResponse:
     conn.autocommit = True
     trips.detect(conn)
     return list_trips(conn)
+
+
+# --- vlogs ---------------------------------------------------------------------
+
+
+def vlog_out(row: dict) -> VlogOut:
+    done = row["status"] == "done" and row["output_path"] and Path(row["output_path"]).is_file()
+    return VlogOut(
+        **{k: row[k] for k in ("id", "trip_id", "status", "orientation", "title", "music", "duration_seconds",
+                              "error", "created_at", "finished_at")},
+        clip_count=len(row["photo_ids"] or []),
+        video_url=f"/api/vlogs/{row['id']}/video" if done else None,
+    )
+
+
+def trip_vlogs(conn: psycopg.Connection, trip_id: int) -> VlogsResponse:
+    return VlogsResponse(vlogs=[vlog_out(r) for r in vlog.trip_vlogs(conn, trip_id)], music=vlog.list_music())
+
+
+def start_vlog(conn: psycopg.Connection, trip_id: int, **options) -> VlogOut:
+    vlog_id = vlog.start(conn, trip_id, **options)
+    return vlog_out(vlog.get_vlog(conn, vlog_id))

@@ -188,3 +188,25 @@ export const renameTrip = (id: number, name: string) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
   });
+
+export interface Vlog {
+  id: number;
+  trip_id: number | null;
+  status: "queued" | "running" | "done" | "failed";
+  orientation: "vertical" | "horizontal";
+  title: string | null;
+  music: string | null;
+  clip_count: number;
+  duration_seconds: number | null;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+  video_url: string | null;
+}
+
+export const getTripVlogs = (tripId: number) => request<{ vlogs: Vlog[]; music: string[] }>(`/api/trips/${tripId}/vlogs`);
+export const getVlog = (id: number) => request<Vlog>(`/api/vlogs/${id}`);
+export const startVlog = (
+  tripId: number,
+  body: { orientation: "vertical" | "horizontal"; title: string | null; music: string | null },
+) => post<Vlog>(`/api/trips/${tripId}/vlogs`, body);
